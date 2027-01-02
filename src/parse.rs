@@ -7,7 +7,25 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Bin {
-    Or, Xor, And, Eq, Ne, Lt, Le, Gt, Ge, In, Starts, Ends, Contains, Add, Sub, Mul, Div, Mod, Pow,
+    Or,
+    Xor,
+    And,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    In,
+    Starts,
+    Ends,
+    Contains,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Pow,
 }
 
 #[derive(Clone, Debug)]
@@ -97,8 +115,17 @@ pub enum Clause {
 pub enum Stmt {
     /// UNION branches; the flag is UNION ALL
     Query(Vec<Vec<Clause>>, bool),
-    CreateIndex { label: String, prop: String, kind: Kind, lax: bool },
-    DropIndex { label: String, prop: String, kind: Kind },
+    CreateIndex {
+        label: String,
+        prop: String,
+        kind: Kind,
+        lax: bool,
+    },
+    DropIndex {
+        label: String,
+        prop: String,
+        kind: Kind,
+    },
     ShowIndexes,
 }
 #[derive(Clone, Debug)]
@@ -109,7 +136,10 @@ pub struct Parsed {
 impl Parsed {
     pub fn writes(&self) -> bool {
         match &self.stmt {
-            Stmt::Query(b, _) => b.iter().flatten().any(|c| matches!(c, Clause::Create(_) | Clause::Merge(..) | Clause::Set(_) | Clause::Delete(..))),
+            Stmt::Query(b, _) => b
+                .iter()
+                .flatten()
+                .any(|c| matches!(c, Clause::Create(_) | Clause::Merge(..) | Clause::Set(_) | Clause::Delete(..))),
             Stmt::ShowIndexes => false,
             _ => true,
         }
@@ -128,8 +158,8 @@ enum T {
 }
 
 const SYMS: [&str; 31] = [
-    "<=", ">=", "<>", "!=", "=~", "+=", "..", "->", "<-", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";", "|", "=", "<", ">", "+", "-", "*", "/",
-    "%", "^", "$", "&",
+    "<=", ">=", "<>", "!=", "=~", "+=", "..", "->", "<-", "(", ")", "[", "]", "{", "}", ",", ":", ".", ";", "|", "=",
+    "<", ">", "+", "-", "*", "/", "%", "^", "$", "&",
 ];
 
 fn lex(q: &str) -> Res<Vec<(T, usize)>> {
@@ -151,7 +181,12 @@ fn lex(q: &str) -> Res<Vec<(T, usize)>> {
                 match b[i] {
                     b'0'..=b'9' => {}
                     b'.' if !float && b.get(i + 1).is_some_and(u8::is_ascii_digit) => float = true,
-                    b'e' | b'E' if b.get(i + 1).is_some_and(|n| n.is_ascii_digit() || ((*n == b'-' || *n == b'+') && b.get(i + 2).is_some_and(u8::is_ascii_digit))) => {
+                    b'e' | b'E'
+                        if b.get(i + 1).is_some_and(|n| {
+                            n.is_ascii_digit()
+                                || ((*n == b'-' || *n == b'+') && b.get(i + 2).is_some_and(u8::is_ascii_digit))
+                        }) =>
+                    {
                         float = true;
                         i += 1
                     }
@@ -160,7 +195,14 @@ fn lex(q: &str) -> Res<Vec<(T, usize)>> {
                 i += 1;
             }
             let s = &q[at..i];
-            out.push((if float { T::Float(s.parse().map_err(|_| format!("bad number {s}"))?) } else { T::Int(s.parse().map_err(|_| format!("integer {s} is out of range"))?) }, at));
+            out.push((
+                if float {
+                    T::Float(s.parse().map_err(|_| format!("bad number {s}"))?)
+                } else {
+                    T::Int(s.parse().map_err(|_| format!("integer {s} is out of range"))?)
+                },
+                at,
+            ));
         } else if c == b'\'' || c == b'"' || c == b'`' {
             let mut s = String::new();
             let mut it = q[i + 1..].char_indices();
@@ -202,7 +244,8 @@ fn lex(q: &str) -> Res<Vec<(T, usize)>> {
             }
             out.push((if c == b'$' { T::Param(w) } else { T::Id(w, false) }, at));
         } else {
-            let s = SYMS.iter().find(|s| q[i..].starts_with(**s)).ok_or_else(|| at_err(q, at, "unexpected character"))?;
+            let s =
+                SYMS.iter().find(|s| q[i..].starts_with(**s)).ok_or_else(|| at_err(q, at, "unexpected character"))?;
             i += s.len();
             out.push((T::S(s), at));
         }
@@ -243,7 +286,10 @@ pub fn parse(q: &str) -> Res<Parsed> {
     Ok(Parsed { explain, stmt })
 }
 
-const CLAUSES: [&str; 15] = ["MATCH", "OPTIONAL", "UNWIND", "CALL", "WITH", "RETURN", "CREATE", "MERGE", "SET", "REMOVE", "DELETE", "DETACH", "UNION", "WHERE", "ON"];
+const CLAUSES: [&str; 15] = [
+    "MATCH", "OPTIONAL", "UNWIND", "CALL", "WITH", "RETURN", "CREATE", "MERGE", "SET", "REMOVE", "DELETE", "DETACH",
+    "UNION", "WHERE", "ON",
+];
 
 impl P<'_> {
     fn err<X>(&self, m: &str) -> Res<X> {
@@ -258,7 +304,11 @@ impl P<'_> {
         y
     }
     fn need(&mut self, k: &str) -> Res<()> {
-        if self.kw(k) { Ok(()) } else { self.err(&format!("expected {k}")) }
+        if self.kw(k) {
+            Ok(())
+        } else {
+            self.err(&format!("expected {k}"))
+        }
     }
     fn is(&self, off: usize, s: &str) -> bool {
         matches!(self.t.get(self.i + off), Some((T::S(x), _)) if *x == s)
@@ -269,7 +319,11 @@ impl P<'_> {
         y
     }
     fn want(&mut self, s: &str) -> Res<()> {
-        if self.sym(s) { Ok(()) } else { self.err(&format!("expected {s}")) }
+        if self.sym(s) {
+            Ok(())
+        } else {
+            self.err(&format!("expected {s}"))
+        }
     }
     fn name(&mut self) -> Res<String> {
         if let T::Id(s, _) = &self.t[self.i].0 {
@@ -297,7 +351,11 @@ impl P<'_> {
                 kind = Kind::Text
             }
             self.need("INDEX")?;
-            let lax = self.kw("IF") && { self.need("NOT")?; self.need("EXISTS")?; true };
+            let lax = self.kw("IF") && {
+                self.need("NOT")?;
+                self.need("EXISTS")?;
+                true
+            };
             // FOR (n:Label) ON (n.prop)  |  ON :Label(prop)
             let (label, prop);
             if self.kw("FOR") {
@@ -428,7 +486,9 @@ impl P<'_> {
         }
         match v.last() {
             None => self.err("expected a clause such as MATCH, CREATE or RETURN"),
-            Some(Clause::Match { .. } | Clause::Unwind(..) | Clause::With(_)) => self.err("the query must end with RETURN or a write"),
+            Some(Clause::Match { .. } | Clause::Unwind(..) | Clause::With(_)) => {
+                self.err("the query must end with RETURN or a write")
+            }
             Some(Clause::Call { .. }) if v.len() > 1 => self.err("the query must end with RETURN or a write"),
             _ => Ok(v),
         }
@@ -563,7 +623,12 @@ impl P<'_> {
                     };
                     let a = int();
                     r.range = Some(if self.sym("..") {
-                        let b = if let T::Int(n) = self.t[self.i].0 { self.i += 1; n.clamp(0, u32::MAX as i64) as u32 } else { u32::MAX };
+                        let b = if let T::Int(n) = self.t[self.i].0 {
+                            self.i += 1;
+                            n.clamp(0, u32::MAX as i64) as u32
+                        } else {
+                            u32::MAX
+                        };
                         (a.unwrap_or(1), b)
                     } else {
                         a.map_or((1, u32::MAX), |n| (n, n))
@@ -648,7 +713,9 @@ impl P<'_> {
         use Bin::*;
         Some(match &self.t[self.i].0 {
             T::Id(..) => {
-                for (k, b, p) in [("OR", Or, 1), ("XOR", Xor, 2), ("AND", And, 3), ("IN", In, 5), ("CONTAINS", Contains, 5)] {
+                for (k, b, p) in
+                    [("OR", Or, 1), ("XOR", Xor, 2), ("AND", And, 3), ("IN", In, 5), ("CONTAINS", Contains, 5)]
+                {
                     if self.is_kw(0, k) {
                         return Some((b, p, 1));
                     }
@@ -663,8 +730,18 @@ impl P<'_> {
             }
             T::S(s) => {
                 let (b, p) = match *s {
-                    "=" => (Eq, 5), "<>" | "!=" => (Ne, 5), "<" => (Lt, 5), "<=" => (Le, 5), ">" => (Gt, 5), ">=" => (Ge, 5),
-                    "+" => (Add, 6), "-" => (Sub, 6), "*" => (Mul, 7), "/" => (Div, 7), "%" => (Mod, 7), "^" => (Pow, 8),
+                    "=" => (Eq, 5),
+                    "<>" | "!=" => (Ne, 5),
+                    "<" => (Lt, 5),
+                    "<=" => (Le, 5),
+                    ">" => (Gt, 5),
+                    ">=" => (Ge, 5),
+                    "+" => (Add, 6),
+                    "-" => (Sub, 6),
+                    "*" => (Mul, 7),
+                    "/" => (Div, 7),
+                    "%" => (Mod, 7),
+                    "^" => (Pow, 8),
                     _ => return None,
                 };
                 (b, p, 1)

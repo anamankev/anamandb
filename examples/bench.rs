@@ -24,18 +24,23 @@ fn main() {
     let path = format!("{dir}/bench.hop");
     let _ = std::fs::remove_file(&path);
     let db = Arc::new(Db::open(&path).unwrap());
-    let run = |q: &str, p: J| db.run(q, params(&p).unwrap(), &Opts { timeout: std::time::Duration::from_secs(300), ..Default::default() }).unwrap();
+    let run = |q: &str, p: J| {
+        db.run(q, params(&p).unwrap(), &Opts { timeout: std::time::Duration::from_secs(300), ..Default::default() })
+            .unwrap()
+    };
     let mut r = R(1);
     let t = Instant::now();
     run("UNWIND range(0, $n - 1) AS i CREATE (:P {id: i, name: 'person ' + toString(i)})", json!({"n": N}));
     run("CREATE UNIQUE INDEX FOR (p:P) ON (p.id)", J::Null);
     let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{dir}/edges.csv")).unwrap());
     for _ in 0..10 {
-        let es: Vec<J> = (0..50_000).map(|_| {
-            let (a, b) = (r.n(N), r.n(N));
-            writeln!(f, "{a},{b}").unwrap();
-            json!([a, b])
-        }).collect();
+        let es: Vec<J> = (0..50_000)
+            .map(|_| {
+                let (a, b) = (r.n(N), r.n(N));
+                writeln!(f, "{a},{b}").unwrap();
+                json!([a, b])
+            })
+            .collect();
         run("UNWIND $e AS e MATCH (a:P {id: e[0]}), (b:P {id: e[1]}) CREATE (a)-[:F]->(b)", json!({ "e": es }));
     }
     drop(f);
@@ -62,34 +67,53 @@ fn main() {
             println!("{:<44} checksum {sum}", "");
         }
     }
-    let v = starts[..300].iter().map(|i| {
-        let t = Instant::now();
-        run("MATCH (a:P {id: $a}), (b:P {id: $b}) MATCH p = shortestPath((a)-[:F*..10]->(b)) RETURN length(p)", json!({"a": i, "b": (i * 31 + 7) % N}));
-        t.elapsed().as_nanos() as f64 / 1000.0
-    }).collect();
+    let v = starts[..300]
+        .iter()
+        .map(|i| {
+            let t = Instant::now();
+            run(
+                "MATCH (a:P {id: $a}), (b:P {id: $b}) MATCH p = shortestPath((a)-[:F*..10]->(b)) RETURN length(p)",
+                json!({"a": i, "b": (i * 31 + 7) % N}),
+            );
+            t.elapsed().as_nanos() as f64 / 1000.0
+        })
+        .collect();
     show("shortest path between random people", v);
 
     for clients in [1u64, 64] {
         let per = if clients == 1 { 500 } else { 100 };
         let t = Instant::now();
-        let hs: Vec<_> = (0..clients).map(|c| {
-            let db = db.clone();
-            std::thread::spawn(move || {
-                let mut r = R(c + 99);
-                for _ in 0..per {
-                    db.query("MATCH (a:P {id: $a}), (b:P {id: $b}) CREATE (a)-[:G]->(b)", json!({"a": r.n(N), "b": r.n(N)})).unwrap();
-                }
+        let hs: Vec<_> = (0..clients)
+            .map(|c| {
+                let db = db.clone();
+                std::thread::spawn(move || {
+                    let mut r = R(c + 99);
+                    for _ in 0..per {
+                        db.query(
+                            "MATCH (a:P {id: $a}), (b:P {id: $b}) CREATE (a)-[:G]->(b)",
+                            json!({"a": r.n(N), "b": r.n(N)}),
+                        )
+                        .unwrap();
+                    }
+                })
             })
-        }).collect();
+            .collect();
         hs.into_iter().for_each(|h| h.join().unwrap());
-        println!("durable edge writes, {clients:>2} clients{:<17} {:>9.0} commits/s", "", (clients * per) as f64 / t.elapsed().as_secs_f64());
+        println!(
+            "durable edge writes, {clients:>2} clients{:<17} {:>9.0} commits/s",
+            "",
+            (clients * per) as f64 / t.elapsed().as_secs_f64()
+        );
     }
 
     // vectors with some structure: 200 clusters in 128 dimensions
     let dim = 128;
     let g = |r: &mut R| (r.n(20001) as f64 / 10000.0) - 1.0;
     let cs: Vec<Vec<f64>> = (0..200).map(|_| (0..dim).map(|_| g(&mut r)).collect()).collect();
-    let one = |r: &mut R| -> Vec<f64> { let c = &cs[r.n(200) as usize]; c.iter().map(|x| x + 0.6 * g(r)).collect() };
+    let one = |r: &mut R| -> Vec<f64> {
+        let c = &cs[r.n(200) as usize];
+        c.iter().map(|x| x + 0.6 * g(r)).collect()
+    };
     run("CREATE VECTOR INDEX FOR (d:D) ON (d.v) DIM 128", J::Null);
     let t = Instant::now();
     for _ in 0..10 {

@@ -24,11 +24,18 @@ fn tools(write: bool) -> J {
 type Stop<'a> = Option<&'a std::sync::Arc<std::sync::atomic::AtomicBool>>;
 
 fn call(db: &Db, name: &str, a: &J, write: bool, stop: Stop) -> Result<String, String> {
-    let opts = Opts { read_only: !write, cancel: stop.cloned(), max_rows: a["limit"].as_u64().unwrap_or(100).clamp(1, 10_000) as usize, ..Default::default() };
+    let opts = Opts {
+        read_only: !write,
+        cancel: stop.cloned(),
+        max_rows: a["limit"].as_u64().unwrap_or(100).clamp(1, 10_000) as usize,
+        ..Default::default()
+    };
     let e = |e: crate::Error| e.to_string();
     Ok(match name {
         "query" => {
-            let r = db.run(a["query"].as_str().ok_or("query must be a string")?, params(&a["params"]).map_err(e)?, &opts).map_err(e)?;
+            let r = db
+                .run(a["query"].as_str().ok_or("query must be a string")?, params(&a["params"]).map_err(e)?, &opts)
+                .map_err(e)?;
             let mut s = json!(r.columns).to_string() + "\n";
             let mut shown = 0;
             for row in &r.rows {
@@ -61,8 +68,10 @@ pub fn handle(db: &Db, m: &J, write: bool, stop: Stop) -> Option<J> {
     match m["method"].as_str() {
         Some("initialize") => {
             let v = p["protocolVersion"].as_str().filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
-            ok(json!({"protocolVersion": v, "capabilities": {"tools": {}}, "serverInfo": {"name": "hopdb", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "A database of records and the relationships between them, with vector and keyword search, queried in Cypher. Call schema first, then query. Every answer includes a trace: if it carries advice, act on it."}))
+            ok(
+                json!({"protocolVersion": v, "capabilities": {"tools": {}}, "serverInfo": {"name": "hopdb", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "A database of records and the relationships between them, with vector and keyword search, queried in Cypher. Call schema first, then query. Every answer includes a trace: if it carries advice, act on it."}),
+            )
         }
         Some("ping") => ok(json!({})),
         Some("tools/list") => ok(json!({"tools": tools(write)})),

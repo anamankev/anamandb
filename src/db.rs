@@ -34,7 +34,14 @@ pub struct Opts {
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { timeout: Duration::from_secs(30), max_rows: 100_000, read_only: false, quiet: false, cancel: None, tuner: false }
+        Opts {
+            timeout: Duration::from_secs(30),
+            max_rows: 100_000,
+            read_only: false,
+            quiet: false,
+            cancel: None,
+            tuner: false,
+        }
     }
 }
 
@@ -93,8 +100,15 @@ pub struct OpTrace {
 impl From<OpStat> for OpTrace {
     fn from(s: OpStat) -> Self {
         OpTrace {
-            rows_in: s.rows_in.get(), rows_out: s.rows_out.get(), nanos: s.nanos.get(), gets: s.gets.get(), seeks: s.seeks.get(),
-            rows: s.rows.get(), hub: s.hub.get(), note: s.note.into_inner(), levels: s.levels.into_inner(),
+            rows_in: s.rows_in.get(),
+            rows_out: s.rows_out.get(),
+            nanos: s.nanos.get(),
+            gets: s.gets.get(),
+            seeks: s.seeks.get(),
+            rows: s.rows.get(),
+            hub: s.hub.get(),
+            note: s.note.into_inner(),
+            levels: s.levels.into_inner(),
         }
     }
 }
@@ -141,19 +155,39 @@ impl Trace {
     }
     /// The trace as text, for terminals and agents.
     pub fn text(&self) -> String {
-        let mut s = format!("{:.1} us total (plan {:.1}{}, run {:.1}", self.total_us, self.plan_us, if self.cached { " cached" } else { "" }, self.exec_us);
+        let mut s = format!(
+            "{:.1} us total (plan {:.1}{}, run {:.1}",
+            self.total_us,
+            self.plan_us,
+            if self.cached { " cached" } else { "" },
+            self.exec_us
+        );
         if self.commit_us > 0.0 {
             s += &format!(", queue {:.1}, commit {:.1} shared by {}", self.queue_us, self.commit_us, self.shared);
         }
         s += &format!("), snapshot {}\n", self.snapshot);
         for (d, o) in &self.ops {
-            s += &format!("  {:>10.1} us {:>9} rows  {:>9} reads  {}{} {}", us(o.nanos), o.rows_out, o.gets + o.seeks + o.rows, "  ".repeat(d.depth), d.name, d.detail);
+            s += &format!(
+                "  {:>10.1} us {:>9} rows  {:>9} reads  {}{} {}",
+                us(o.nanos),
+                o.rows_out,
+                o.gets + o.seeks + o.rows,
+                "  ".repeat(d.depth),
+                d.name,
+                d.detail
+            );
             if !o.note.is_empty() {
                 s += &format!(" [{}]", o.note);
             }
             s += "\n";
             for l in o.levels.iter() {
-                s += &format!("  {:>10.1} us              hop {}: {} nodes, {} edges\n", us(l.nanos), l.depth, l.frontier, l.edges);
+                s += &format!(
+                    "  {:>10.1} us              hop {}: {} nodes, {} edges\n",
+                    us(l.nanos),
+                    l.depth,
+                    l.frontier,
+                    l.edges
+                );
             }
         }
         for a in &self.advice {
@@ -292,7 +326,12 @@ impl Core {
                 if m.len() >= 200 && !m.contains_key(&key) {
                     continue;
                 }
-                let e = m.entry(key).or_insert(Tip { advice: Advice { wasted: 0, ..a.clone() }, seen: 0, asked: 0, sample: None });
+                let e = m.entry(key).or_insert(Tip {
+                    advice: Advice { wasted: 0, ..a.clone() },
+                    seen: 0,
+                    asked: 0,
+                    sample: None,
+                });
                 e.seen += 1;
                 e.asked += asked as u64;
                 // the worst read seen so far is what the tuner re-runs; writes are never replayed
@@ -312,35 +351,75 @@ impl Core {
 
     /// Run one statement against a snapshot or an open write transaction.
     #[allow(clippy::too_many_arguments)]
-    fn exec(&self, s: &Statement, opts: &Opts, kv: &mut Kv, cat: &mut Arc<Cat>, changes: &mut Vec<VecChange>, t: &mut Trace) -> Res<Reply> {
+    fn exec(
+        &self,
+        s: &Statement,
+        opts: &Opts,
+        kv: &mut Kv,
+        cat: &mut Arc<Cat>,
+        changes: &mut Vec<VecChange>,
+        t: &mut Trace,
+    ) -> Res<Reply> {
         let (text, parsed, params) = s;
         let start = Instant::now();
-        *t = Trace { id: self.next.fetch_add(1, At::Relaxed), query: text.clone(), at_ms: crate::now_ms(), snapshot: cat.version, ..Default::default() };
+        *t = Trace {
+            id: self.next.fetch_add(1, At::Relaxed),
+            query: text.clone(),
+            at_ms: crate::now_ms(),
+            snapshot: cat.version,
+            ..Default::default()
+        };
         let mut out = Reply::default();
         let lim = Limits { deadline: start + opts.timeout, held: 10_000_000, cancel: opts.cancel.clone() };
         match &parsed.stmt {
             Stmt::ShowIndexes => {
                 out.columns = ["label", "property", "kind"].map(String::from).to_vec();
-                out.rows = cat.indexes.iter().map(|i| vec![json!(cat.labels[i.label as usize]), json!(i.prop), json!(match &i.kind {
-                    Kind::Range { unique: true } => "unique".into(),
-                    Kind::Range { .. } => "range".into(),
-                    Kind::Text => "text".into(),
-                    Kind::Vector { dim } => format!("vector({dim})"),
-                })]).collect();
+                out.rows = cat
+                    .indexes
+                    .iter()
+                    .map(|i| {
+                        vec![
+                            json!(cat.labels[i.label as usize]),
+                            json!(i.prop),
+                            json!(match &i.kind {
+                                Kind::Range { unique: true } => "unique".into(),
+                                Kind::Range { .. } => "range".into(),
+                                Kind::Text => "text".into(),
+                                Kind::Vector { dim } => format!("vector({dim})"),
+                            }),
+                        ]
+                    })
+                    .collect();
             }
             Stmt::CreateIndex { .. } | Stmt::DropIndex { .. } if parsed.explain => {}
             Stmt::CreateIndex { label, prop, kind, lax } => {
                 let mut w = Writer { kv, cat: Arc::make_mut(cat), vecs: changes, n: Counts::default() };
                 match w.create_index(label, prop, kind.clone(), opts.tuner) {
                     // IF NOT EXISTS: an index that does the same is fine, and a unique one does all a plain one does
-                    Err(e) if *lax && e.code == "conflict" && w.cat.indexes.iter().any(|i| w.cat.label(label) == Some(i.label) && i.prop == *prop
-                        && (i.kind == *kind || (&i.kind, kind) == (&Kind::Range { unique: true }, &Kind::Range { unique: false }))) => {}
+                    Err(e)
+                        if *lax
+                            && e.code == "conflict"
+                            && w.cat.indexes.iter().any(|i| {
+                                w.cat.label(label) == Some(i.label)
+                                    && i.prop == *prop
+                                    && (i.kind == *kind
+                                        || (&i.kind, kind)
+                                            == (&Kind::Range { unique: true }, &Kind::Range { unique: false }))
+                            }) => {}
                     r => r?,
                 }
             }
-            Stmt::DropIndex { label, prop, kind } if opts.tuner && !cat.indexes.iter().any(|i| i.auto && cat.label(label) == Some(i.label) && i.prop == *prop && std::mem::discriminant(&i.kind) == std::mem::discriminant(kind)) => {}
+            Stmt::DropIndex { label, prop, kind }
+                if opts.tuner
+                    && !cat.indexes.iter().any(|i| {
+                        i.auto
+                            && cat.label(label) == Some(i.label)
+                            && i.prop == *prop
+                            && std::mem::discriminant(&i.kind) == std::mem::discriminant(kind)
+                    }) => {}
             Stmt::DropIndex { label, prop, kind } => {
-                let n = Writer { kv, cat: Arc::make_mut(cat), vecs: changes, n: Counts::default() }.drop_index(label, prop, kind)?;
+                let n = Writer { kv, cat: Arc::make_mut(cat), vecs: changes, n: Counts::default() }
+                    .drop_index(label, prop, kind)?;
                 if n == 0 {
                     return Err(format!("there is no index on {label}.{prop}").into());
                 }
@@ -361,10 +440,23 @@ impl Core {
                     out.columns = plan.columns.clone();
                     let st = Stats::new(plan.descs.len(), kv);
                     if parsed.explain {
-                        t.ops.extend(plan::reading_order(&plan.descs).into_iter().map(|i| (plan.descs[i].clone(), OpTrace::default())));
+                        t.ops.extend(
+                            plan::reading_order(&plan.descs)
+                                .into_iter()
+                                .map(|i| (plan.descs[i].clone(), OpTrace::default())),
+                        );
                         continue;
                     }
-                    let mut job = Job { kv, cat, params, st: &st, lim: &lim, vecs: &self.vecs, changes, counts: Counts::default() };
+                    let mut job = Job {
+                        kv,
+                        cat,
+                        params,
+                        st: &st,
+                        lim: &lim,
+                        vecs: &self.vecs,
+                        changes,
+                        counts: Counts::default(),
+                    };
                     // a query that fails or runs out of time is traced up to where it got
                     let done = job.run(&plan);
                     let n = job.counts;
@@ -383,7 +475,12 @@ impl Core {
                     let base = t.ops.len();
                     let order = plan::reading_order(&plan.descs);
                     let at = |o: usize| base + order.iter().position(|x| *x == o).unwrap_or(0);
-                    t.walk.extend(st.walk.borrow().iter().map(|(o, a, e, b, ty)| (at(*o), *a, *e, *b, cat.types[*ty as usize].clone())));
+                    t.walk.extend(
+                        st.walk
+                            .borrow()
+                            .iter()
+                            .map(|(o, a, e, b, ty)| (at(*o), *a, *e, *b, cat.types[*ty as usize].clone())),
+                    );
                     t.walked += st.walked.get();
                     advise(&plan, &st, &mut t.advice);
                     let mut ops: Vec<Option<OpTrace>> = st.ops.into_iter().map(|o| Some(o.into())).collect();
@@ -400,7 +497,15 @@ impl Core {
         Ok(out)
     }
 
-    fn render(&self, c: &Ctx, rows: &Batch, all: bool, seen: &mut std::collections::HashSet<Vec<u8>>, opts: &Opts, out: &mut Reply) -> Res<()> {
+    fn render(
+        &self,
+        c: &Ctx,
+        rows: &Batch,
+        all: bool,
+        seen: &mut std::collections::HashSet<Vec<u8>>,
+        opts: &Opts,
+        out: &mut Reply,
+    ) -> Res<()> {
         for i in 0..rows.n {
             if !all && !seen.insert(crate::exec::row_key(rows.row(i))) {
                 continue;
@@ -436,11 +541,16 @@ impl Core {
                 Ok(Ok(r)) => r,
                 Ok(Err(e)) => batch.iter().map(|_| Err(e.clone())).collect(),
                 // someone else's request may be the one at fault, so give each its own try
-                Err(_) => batch.iter().map(|r| match go(std::slice::from_ref(r)) {
-                    Ok(Ok(mut v)) => v.pop().unwrap(),
-                    Ok(Err(e)) => Err(e),
-                    Err(_) => Err(Error::storage("the write failed inside the database and was rolled back".into())),
-                }).collect(),
+                Err(_) => batch
+                    .iter()
+                    .map(|r| match go(std::slice::from_ref(r)) {
+                        Ok(Ok(mut v)) => v.pop().unwrap(),
+                        Ok(Err(e)) => Err(e),
+                        Err(_) => {
+                            Err(Error::storage("the write failed inside the database and was rolled back".into()))
+                        }
+                    })
+                    .collect(),
             };
             for (r, res) in batch.into_iter().zip(results) {
                 let _ = r.reply.send(res);
@@ -462,13 +572,21 @@ impl Core {
             let (saved, mark) = (cat.clone(), changes.len());
             let mut t = Trace::default();
             let late = r.sent.elapsed() > r.opts.timeout;
-            let mut one = || r.stmts.iter().map(|s| {
-                if late {
-                    return Err(Error::new("timeout", "other writes took so long that this one never started".into()));
-                }
-                let out = self.exec(s, &r.opts, &mut kv, &mut cat, &mut changes, &mut t)?;
-                Ok((out, std::mem::take(&mut t)))
-            }).collect::<Res<Vec<_>>>();
+            let mut one = || {
+                r.stmts
+                    .iter()
+                    .map(|s| {
+                        if late {
+                            return Err(Error::new(
+                                "timeout",
+                                "other writes took so long that this one never started".into(),
+                            ));
+                        }
+                        let out = self.exec(s, &r.opts, &mut kv, &mut cat, &mut changes, &mut t)?;
+                        Ok((out, std::mem::take(&mut t)))
+                    })
+                    .collect::<Res<Vec<_>>>()
+            };
             let res = one();
             match &res {
                 Ok(_) => kv.keep(),
@@ -500,16 +618,23 @@ impl Core {
         forget.1 = failed;
         drop(forget);
         let commit = micros(c0.elapsed());
-        Ok(results.into_iter().zip(batch).map(|(res, r)| {
-            Ok(res?.into_iter().map(|(mut reply, mut t)| {
-                t.queue_us = micros(began.saturating_duration_since(r.sent));
-                t.commit_us = commit;
-                t.shared = batch.len();
-                t.total_us = micros(r.sent.elapsed());
-                reply.trace = self.keep(t, None, true);
-                reply
-            }).collect())
-        }).collect())
+        Ok(results
+            .into_iter()
+            .zip(batch)
+            .map(|(res, r)| {
+                Ok(res?
+                    .into_iter()
+                    .map(|(mut reply, mut t)| {
+                        t.queue_us = micros(began.saturating_duration_since(r.sent));
+                        t.commit_us = commit;
+                        t.shared = batch.len();
+                        t.total_us = micros(r.sent.elapsed());
+                        reply.trace = self.keep(t, None, true);
+                        reply
+                    })
+                    .collect())
+            })
+            .collect())
     }
 
     fn index_vectors(&self, cat: &Cat, changes: Vec<VecChange>) {
@@ -557,14 +682,21 @@ impl Drop for Forget<'_> {
 fn intern(branches: &[Vec<Clause>], cat: &mut Cat) {
     let mut add = |names: &[String], types: bool| {
         for n in names {
-            let (list, counts) = if types { (&mut cat.types, &mut cat.type_n) } else { (&mut cat.labels, &mut cat.label_n) };
+            let (list, counts) =
+                if types { (&mut cat.types, &mut cat.type_n) } else { (&mut cat.labels, &mut cat.label_n) };
             if list.len() < 10_000 && !list.contains(n) {
                 list.push(n.clone());
                 counts.push(0);
             }
         }
     };
-    let set = |s: &[SetItem], add: &mut dyn FnMut(&[String], bool)| s.iter().for_each(|s| if let SetItem::Labels(_, l) = s { add(l, false) });
+    let set = |s: &[SetItem], add: &mut dyn FnMut(&[String], bool)| {
+        s.iter().for_each(|s| {
+            if let SetItem::Labels(_, l) = s {
+                add(l, false)
+            }
+        })
+    };
     for c in branches.iter().flatten() {
         let pats = match c {
             Clause::Create(p) => &p[..],
@@ -593,24 +725,50 @@ fn advise(plan: &Plan, st: &Stats, out: &mut Vec<Advice>) {
         let read = s.rows_out.get();
         if let Some((l, p)) = &d.wants {
             // the filters right after the scan show how much of it was needed
-            let kept = plan.descs.iter().zip(&st.ops).skip(i + 1).take_while(|(d, _)| d.name == "Filter").last().map_or(read, |x| x.1.rows_out.get());
+            let kept = plan
+                .descs
+                .iter()
+                .zip(&st.ops)
+                .skip(i + 1)
+                .take_while(|(d, _)| d.name == "Filter")
+                .last()
+                .map_or(read, |x| x.1.rows_out.get());
             if read >= 100 && kept * 5 <= read {
                 out.push(Advice {
-                    kind: "index", why: format!("scanned {read} {l} nodes to keep {kept}"), wasted: read - kept,
+                    kind: "index",
+                    why: format!("scanned {read} {l} nodes to keep {kept}"),
+                    wasted: read - kept,
                     fix: Some(format!("CREATE INDEX FOR (n:{}) ON (n.{})", quote(l), quote(p))),
                 });
             }
         } else if d.name == "AllNodesScan" && read >= 1000 {
-            out.push(Advice { kind: "label", why: format!("`{}` has no label, so all {read} nodes were read", d.detail), fix: None, wasted: read });
+            out.push(Advice {
+                kind: "label",
+                why: format!("`{}` has no label, so all {read} nodes were read", d.detail),
+                fix: None,
+                wasted: read,
+            });
         }
         let (deg, n) = s.hub.get();
         if deg >= 10_000 && deg * 2 > s.rows.get() {
-            out.push(Advice { kind: "hub", why: format!("node {n} alone supplied {deg} edges to {}: name a relationship type or filter before this hop", d.name), fix: None, wasted: 0 });
+            out.push(Advice {
+                kind: "hub",
+                why: format!(
+                    "node {n} alone supplied {deg} edges to {}: name a relationship type or filter before this hop",
+                    d.name
+                ),
+                fix: None,
+                wasted: 0,
+            });
         }
     }
 }
 fn quote(n: &str) -> String {
-    if n.chars().all(|c| c.is_alphanumeric() || c == '_') && !n.starts_with(|c: char| c.is_numeric()) { n.into() } else { format!("`{n}`") }
+    if n.chars().all(|c| c.is_alphanumeric() || c == '_') && !n.starts_with(|c: char| c.is_numeric()) {
+        n.into()
+    } else {
+        format!("`{n}`")
+    }
 }
 
 pub fn params(j: &J) -> Res<Params> {
@@ -654,8 +812,18 @@ impl Db {
             });
         }
         let core = Arc::new(Core {
-            db, cat: RwLock::new(Arc::new(cat)), plans: Default::default(), parsed: Default::default(), vecs: RwLock::new(vecs),
-            traces: Default::default(), tips: Default::default(), tuned: Default::default(), undone: Default::default(), recent: Default::default(), per_key: Default::default(), next: AtomicU64::new(1),
+            db,
+            cat: RwLock::new(Arc::new(cat)),
+            plans: Default::default(),
+            parsed: Default::default(),
+            vecs: RwLock::new(vecs),
+            traces: Default::default(),
+            tips: Default::default(),
+            tuned: Default::default(),
+            undone: Default::default(),
+            recent: Default::default(),
+            per_key: Default::default(),
+            next: AtomicU64::new(1),
         });
         if cfg!(target_family = "wasm") {
             // no threads: writes run on the caller, still one batch and one commit each
@@ -663,7 +831,10 @@ impl Db {
         }
         let (tx, rx) = channel();
         let c = core.clone();
-        let writer = std::thread::Builder::new().name("hopdb-writer".into()).stack_size(16 << 20).spawn(move || c.write_loop(rx))?;
+        let writer = std::thread::Builder::new()
+            .name("hopdb-writer".into())
+            .stack_size(16 << 20)
+            .spawn(move || c.write_loop(rx))?;
         Ok(Db { core, tx: Mutex::new(Some(tx)), writer: Mutex::new(Some(writer)) })
     }
 
@@ -681,7 +852,9 @@ impl Db {
         let s = (q.to_string(), parsed, p);
         let mut t = Trace::default();
         // a bug in one query must not take the process down with it
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.core.exec(&s, opts, &mut kv, &mut cat, &mut vec![], &mut t)));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.core.exec(&s, opts, &mut kv, &mut cat, &mut vec![], &mut t)
+        }));
         let r = run.unwrap_or_else(|_| Err(Error::storage("the query failed inside the database".into())));
         t.total_us = micros(sent.elapsed());
         let mut r = match r {
@@ -718,7 +891,13 @@ impl Db {
             return self.core.write_batch(&[r])?.pop().unwrap();
         }
         let gone = || Error::storage("the database is closed".into());
-        self.tx.lock().unwrap().as_ref().ok_or_else(gone)?.send(Request { stmts, opts: opts.clone(), sent: Instant::now(), reply }).map_err(|_| gone())?;
+        self.tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .ok_or_else(gone)?
+            .send(Request { stmts, opts: opts.clone(), sent: Instant::now(), reply })
+            .map_err(|_| gone())?;
         rx.recv().map_err(|_| gone())?
     }
 
@@ -732,9 +911,13 @@ impl Db {
     pub fn schema(&self) -> Res<J> {
         let (_, c) = self.core.snapshot()?;
         let ix = self.run("SHOW INDEXES", Params::new(), &Opts { quiet: true, ..Default::default() })?;
-        let count = |n: &[String], v: &[u64]| -> J { n.iter().cloned().zip(v.iter().map(|x| json!(x))).collect::<serde_json::Map<_, _>>().into() };
-        Ok(json!({"nodes": c.nodes, "edges": c.edges, "labels": count(&c.labels, &c.label_n), "types": count(&c.types, &c.type_n),
-            "indexes": ix.rows.iter().map(|r| json!({"label": r[0], "property": r[1], "kind": r[2]})).collect::<Vec<_>>()}))
+        let count = |n: &[String], v: &[u64]| -> J {
+            n.iter().cloned().zip(v.iter().map(|x| json!(x))).collect::<serde_json::Map<_, _>>().into()
+        };
+        Ok(
+            json!({"nodes": c.nodes, "edges": c.edges, "labels": count(&c.labels, &c.label_n), "types": count(&c.types, &c.type_n),
+            "indexes": ix.rows.iter().map(|r| json!({"label": r[0], "property": r[1], "kind": r[2]})).collect::<Vec<_>>()}),
+        )
     }
 
     pub fn check(&self) -> Res<Vec<String>> {
@@ -747,12 +930,14 @@ impl Db {
         let m = self.core.tips.lock().unwrap();
         let mut v: Vec<&Tip> = m.values().collect();
         v.sort_by_key(|t| std::cmp::Reverse(t.advice.wasted));
-        v.iter().map(|t| {
-            let mut j = t.advice.json();
-            j["seen"] = json!(t.seen);
-            j["sample"] = json!(t.sample.as_ref().map(|s| &s.0));
-            j
-        }).collect()
+        v.iter()
+            .map(|t| {
+                let mut j = t.advice.json();
+                j["seen"] = json!(t.seen);
+                j["sample"] = json!(t.sample.as_ref().map(|s| &s.0));
+                j
+            })
+            .collect()
     }
 
     /// Apply suggested indexes, re-run the query that prompted each, and keep only those that made
@@ -784,7 +969,11 @@ impl Db {
     #[cfg(not(target_family = "wasm"))]
     pub fn backup(&self, path: &std::path::Path) -> Res<u64> {
         // never write over anything
-        std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| Error::storage(format!("can't create {}: {e}", path.display())))?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| Error::storage(format!("can't create {}: {e}", path.display())))?;
         let go = || -> Res<u64> {
             let mut to = Database::create(path)?;
             let n = kv::copy(&self.core.db, &to)?;
@@ -795,8 +984,15 @@ impl Db {
     }
 
     fn tune_some(&self, opts: &Opts, want: impl Fn(&str, u64) -> bool) -> Res<Vec<J>> {
-        let todo: Vec<(String, String, Params)> = self.core.tips.lock().unwrap().iter().filter(|(k, t)| want(k, t.asked))
-            .filter_map(|(k, t)| t.advice.fix.as_ref().and(t.sample.clone()).map(|(q, p, _)| (k.clone(), q, p))).collect();
+        let todo: Vec<(String, String, Params)> = self
+            .core
+            .tips
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(k, t)| want(k, t.asked))
+            .filter_map(|(k, t)| t.advice.fix.as_ref().and(t.sample.clone()).map(|(q, p, _)| (k.clone(), q, p)))
+            .collect();
         // other work on the machine only ever adds time, so the fastest run is the fairest
         let time = |q: &str, p: &Params, runs: usize| -> Res<f64> {
             let mut best = f64::MAX;
@@ -825,10 +1021,18 @@ impl Db {
                 Stmt::CreateIndex { label, .. } => label.clone(),
                 _ => continue,
             };
-            let mut others: Vec<(String, Params, u64)> = self.core.recent.lock().unwrap().iter()
-                .filter(|(t, r)| **t != q && t.contains(&label) && r.1 < 250_000.0).map(|(t, r)| (t.clone(), r.0.clone(), r.2)).collect();
+            let mut others: Vec<(String, Params, u64)> = self
+                .core
+                .recent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(t, r)| **t != q && t.contains(&label) && r.1 < 250_000.0)
+                .map(|(t, r)| (t.clone(), r.0.clone(), r.2))
+                .collect();
             others.sort_by_key(|o| std::cmp::Reverse(o.2));
-            let others: Vec<(String, Params, f64)> = others.into_iter().take(20).filter_map(|(q, p, _)| time(&q, &p, 3).ok().map(|t| (q, p, t))).collect();
+            let others: Vec<(String, Params, f64)> =
+                others.into_iter().take(20).filter_map(|(q, p, _)| time(&q, &p, 3).ok().map(|t| (q, p, t))).collect();
             if let Err(e) = self.run(&fix, Params::new(), &own) {
                 if e.code == "storage" {
                     return Err(e);
@@ -860,7 +1064,13 @@ impl Db {
                 kept = after * 1.5 <= before;
                 if kept {
                     // a conflict means someone made the index themselves just now
-                    self.run(&fix, Params::new(), &own).map(drop).or_else(|e| if e.code == "conflict" { Ok(()) } else { Err(e) })?;
+                    self.run(&fix, Params::new(), &own).map(drop).or_else(|e| {
+                        if e.code == "conflict" {
+                            Ok(())
+                        } else {
+                            Err(e)
+                        }
+                    })?;
                 }
             }
             forget();

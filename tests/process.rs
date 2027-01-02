@@ -27,7 +27,13 @@ fn kill_9_loses_nothing_acknowledged() {
     hopdb::Db::open(&t.0).unwrap().query("CREATE UNIQUE INDEX FOR (n:N) ON (n.i)", J::Null).unwrap();
     let (mut next, mut acked) = (0u64, vec![]);
     for _ in 0..30 {
-        let mut c = Command::new(BIN).args(["shell", "--db", &t.0]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut c = Command::new(BIN)
+            .args(["shell", "--db", &t.0])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
         let mut sin = c.stdin.take().unwrap();
         let from = next;
         next += 100_000;
@@ -54,7 +60,8 @@ fn kill_9_loses_nothing_acknowledged() {
         w.join().unwrap();
         let db = hopdb::Db::open(&t.0).unwrap();
         sound(&db);
-        let have: std::collections::HashSet<u64> = q(&db, "MATCH (n:N)-[:SELF]->(n) RETURN n.i").iter().map(|r| r[0].as_u64().unwrap()).collect();
+        let have: std::collections::HashSet<u64> =
+            q(&db, "MATCH (n:N)-[:SELF]->(n) RETURN n.i").iter().map(|r| r[0].as_u64().unwrap()).collect();
         assert!(acked.iter().all(|i| have.contains(i)), "lost an acknowledged write");
     }
     println!("{} acknowledged writes, 30 kills, 0 lost", acked.len());
@@ -72,7 +79,13 @@ fn serve(db: &str, env: &[(&str, &str)]) -> Server {
     serve_with(db, env, &[])
 }
 fn serve_with(db: &str, env: &[(&str, &str)], flags: &[&str]) -> Server {
-    let mut c = Command::new(BIN).args(["serve", "--db", db, "--listen", "127.0.0.1:0"]).args(flags).envs(env.iter().copied()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut c = Command::new(BIN)
+        .args(["serve", "--db", db, "--listen", "127.0.0.1:0"])
+        .args(flags)
+        .envs(env.iter().copied())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let mut l = String::new();
     BufReader::new(c.stdout.take().unwrap()).read_line(&mut l).unwrap();
     let at = l.split("http://").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
@@ -100,7 +113,8 @@ fn http_rules() {
     let t = Tmp::new("http");
     {
         let s = serve(&t.0, &[]);
-        let (c, j) = s.http("POST", "/v1/query", &[JS], r#"{"query":"CREATE (a:A {x:$x}) RETURN a.x","params":{"x":5}}"#);
+        let (c, j) =
+            s.http("POST", "/v1/query", &[JS], r#"{"query":"CREATE (a:A {x:$x}) RETURN a.x","params":{"x":5}}"#);
         assert_eq!((c, &j["rows"]), (200, &json!([[5]])));
         assert!(j["trace"]["commit_us"].as_f64().unwrap() > 0.0);
         let (c, j) = s.http("GET", &format!("/v1/traces/{}", j["trace"]["id"]), &[], "");
@@ -108,11 +122,20 @@ fn http_rules() {
         // a hostile page: another Host (DNS rebinding), or a form post
         assert_eq!(s.http("GET", "/v1/schema", &[("Host", "evil.example")], "").0, 401);
         assert_eq!(s.http("GET", "/v1/backup", &[("Sec-Fetch-Site", "cross-site")], "").0, 401);
-        assert_eq!(s.http("POST", "/v1/query", &[("Content-Type", "text/plain")], r#"{"query":"MATCH (n) DETACH DELETE n"}"#).0, 415);
+        assert_eq!(
+            s.http("POST", "/v1/query", &[("Content-Type", "text/plain")], r#"{"query":"MATCH (n) DETACH DELETE n"}"#)
+                .0,
+            415
+        );
         assert_eq!(s.http("POST", "/v1/query", &[JS], "{nope").0, 400);
         assert_eq!(s.http("POST", "/v1/query", &[JS], r#"{"query":"MATCH (n"}"#).0, 400);
         assert_eq!(s.http("GET", "/v1/nope", &[], "").0, 404);
-        let (c, j) = s.http("POST", "/v1/transaction", &[JS], r#"{"statements":[{"query":"CREATE (:B)"},{"query":"RETURN 1/0"}]}"#);
+        let (c, j) = s.http(
+            "POST",
+            "/v1/transaction",
+            &[JS],
+            r#"{"statements":[{"query":"CREATE (:B)"},{"query":"RETURN 1/0"}]}"#,
+        );
         assert_eq!((c, j["error"]["code"].as_str()), (400, Some("query")));
         let (_, j) = s.http("POST", "/v1/query", &[JS], r#"{"query":"MATCH (n) RETURN count(*)"}"#);
         assert_eq!(j["rows"], json!([[1]]));
@@ -122,12 +145,22 @@ fn http_rules() {
     let s = serve(&t.0, &[("HOPDB_TOKEN", "rw"), ("HOPDB_READ_TOKEN", "ro")]);
     let read = r#"{"query":"MATCH (n) RETURN count(*)"}"#;
     let write = r#"{"query":"CREATE (:Z)"}"#;
-    for (tok, body, want) in [("", read, 401), ("Bearer no", read, 401), ("Bearer ro", read, 200), ("Bearer ro", write, 403), ("Bearer rw", write, 200)] {
+    for (tok, body, want) in [
+        ("", read, 401),
+        ("Bearer no", read, 401),
+        ("Bearer ro", read, 200),
+        ("Bearer ro", write, 403),
+        ("Bearer rw", write, 200),
+    ] {
         assert_eq!(s.http("POST", "/v1/query", &[JS, ("Authorization", tok)], body).0, want, "{tok} {body}");
     }
     assert_eq!(s.http("POST", "/v1/tune", &[JS, ("Authorization", "Bearer ro")], "{}").0, 403);
     assert_eq!(s.http("GET", "/v1/backup", &[("Authorization", "Bearer ro")], "").0, 403);
-    let out = Command::new(BIN).args(["serve", "--db", &Tmp::new("open").0, "--listen", "0.0.0.0:0"]).env_remove("HOPDB_TOKEN").output().unwrap();
+    let out = Command::new(BIN)
+        .args(["serve", "--db", &Tmp::new("open").0, "--listen", "0.0.0.0:0"])
+        .env_remove("HOPDB_TOKEN")
+        .output()
+        .unwrap();
     assert!(!out.status.success(), "must not listen publicly without a token");
 }
 
@@ -136,17 +169,29 @@ fn mcp_stdio() {
     let t = Tmp::new("mcp");
     hopdb::Db::open(&t.0).unwrap().query("CREATE (:A {x: 1})", J::Null).unwrap();
     let ask = |flags: &[&str]| -> Vec<J> {
-        let mut c = Command::new(BIN).args(["mcp", "--db", &t.0]).args(flags).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut c = Command::new(BIN)
+            .args(["mcp", "--db", &t.0])
+            .args(flags)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut i = c.stdin.take().unwrap();
         for m in [
-            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}), json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}), json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query","arguments":{"query":"MATCH (a:A) RETURN a.x"}}}),
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query","arguments":{"query":"MATCH (a:A) RETURN a.x"}}}),
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"query","arguments":{"query":"CREATE (:A)"}}}),
         ] {
             writeln!(i, "{m}").unwrap();
         }
         drop(i);
-        String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        String::from_utf8(c.wait_with_output().unwrap().stdout)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
     };
     let r = ask(&[]);
     assert_eq!(r.len(), 4, "a notification gets no answer");
@@ -197,7 +242,9 @@ fn auto_tune_speeds_up_a_running_server() {
     let first = ask(slow);
     ask(slow);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(40);
-    while ask("SHOW INDEXES")["rows"] != json!([["P", "age", "range"]]) || s.http("GET", "/v1/tuned", &[], "").1["changes"][0]["kept"] != true {
+    while ask("SHOW INDEXES")["rows"] != json!([["P", "age", "range"]])
+        || s.http("GET", "/v1/tuned", &[], "").1["changes"][0]["kept"] != true
+    {
         assert!(std::time::Instant::now() < until, "no index after 40 seconds");
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
@@ -250,7 +297,10 @@ fn backups_of_a_busy_server_are_whole() {
     std::fs::remove_file(&copy.0).unwrap();
     assert!(run());
     sound(&hopdb::Db::open(&copy.0).unwrap());
-    let left = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with(".hopdb-backup")).count();
+    let left = std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with(".hopdb-backup"))
+        .count();
     assert_eq!(left, 0);
 }
 
@@ -259,15 +309,29 @@ fn backups_of_a_busy_server_are_whole() {
 fn plain_start_loads_samples_once_and_finds_the_running_one() {
     let home = std::env::temp_dir().join(format!("hopdb-home-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap();
-    let at = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().to_string() };
-    let start = || Command::new(BIN).args(["start", "--no-browser", "--listen", &at]).env("HOME", &home).env("USERPROFILE", &home).stdout(Stdio::piped()).spawn().unwrap();
+    let at = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().to_string()
+    };
+    let start = || {
+        Command::new(BIN)
+            .args(["start", "--no-browser", "--listen", &at])
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
     for _ in 0..2 {
         let mut c = start();
         let mut out = BufReader::new(c.stdout.take().unwrap()).lines();
         assert!(out.next().unwrap().unwrap().contains("data.hop"));
         assert!(out.next().unwrap().unwrap().contains("console and API"));
         let s = Server(c, at.clone());
-        assert_eq!(s.http("POST", "/v1/query", &[JS], r#"{"query":"MATCH (p:Person) RETURN count(p)"}"#).1["rows"], json!([[2000]]));
+        assert_eq!(
+            s.http("POST", "/v1/query", &[JS], r#"{"query":"MATCH (p:Person) RETURN count(p)"}"#).1["rows"],
+            json!([[2000]])
+        );
         let again = start().wait_with_output().unwrap();
         assert!(again.status.success() && String::from_utf8_lossy(&again.stdout).contains("already running"));
     }
@@ -278,16 +342,26 @@ fn plain_start_loads_samples_once_and_finds_the_running_one() {
 #[test]
 fn agents_read_only_unless_allowed() {
     let t = Tmp::new("agents");
-    let call = |q: &str| json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"query": q}}}).to_string();
+    let call = |q: &str| {
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"query": q}}})
+            .to_string()
+    };
     {
         let s = serve(&t.0, &[]);
         assert_eq!(s.http("POST", "/mcp", &[JS], &call("CREATE (:A {x: 5})")).1["result"]["isError"], json!(true));
     }
     let s = serve_with(&t.0, &[], &["--allow-writes"]);
     assert_eq!(s.http("POST", "/mcp", &[JS], &call("CREATE (:A {x: 5})")).1["result"]["isError"], json!(false));
-    let mut c = Command::new(BIN).args(["mcp", "--server", &s.1]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut c =
+        Command::new(BIN).args(["mcp", "--server", &s.1]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut i = c.stdin.take().unwrap();
-    writeln!(i, "{}\n{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}), call("MATCH (a:A) RETURN a.x")).unwrap();
+    writeln!(
+        i,
+        "{}\n{}",
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        call("MATCH (a:A) RETURN a.x")
+    )
+    .unwrap();
     drop(i);
     let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
     assert!(out.lines().count() == 1 && out.contains("[5]"), "{out}");
@@ -356,7 +430,14 @@ fn abandoned_queries_stop() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     drop(open);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let stopped = || s.http("GET", "/v1/traces", &[], "").1["traces"].as_array().unwrap().iter().filter(|t| t["query"].as_str().unwrap().contains("(c:P)")).count();
+    let stopped = || {
+        s.http("GET", "/v1/traces", &[], "").1["traces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| t["query"].as_str().unwrap().contains("(c:P)"))
+            .count()
+    };
     while stopped() < 40 {
         assert!(std::time::Instant::now() < until, "{} of 40 stopped", stopped());
         std::thread::sleep(std::time::Duration::from_millis(100));

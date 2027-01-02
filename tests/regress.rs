@@ -12,7 +12,12 @@ fn s(q: &str) -> (String, hopdb::db::Params) {
 #[test]
 fn f01_rolled_back_label_leaves_no_plan() {
     let db = mem();
-    assert!(db.transaction(vec![s("CREATE (:Secret {v:1})"), s("MATCH (n:Secret) RETURN n.v"), s("RETURN 1/0")], &Opts::default()).is_err());
+    assert!(db
+        .transaction(
+            vec![s("CREATE (:Secret {v:1})"), s("MATCH (n:Secret) RETURN n.v"), s("RETURN 1/0")],
+            &Opts::default()
+        )
+        .is_err());
     q(&db, "CREATE (:Public {v:2})");
     assert_eq!(json!(q(&db, "MATCH (n:Secret) RETURN n.v")), json!([]));
 }
@@ -20,7 +25,12 @@ fn f01_rolled_back_label_leaves_no_plan() {
 fn f01_rolled_back_index_leaves_no_plan() {
     let db = mem();
     q(&db, "UNWIND range(1,5) AS i CREATE (:A {x:i, y:100+i})");
-    assert!(db.transaction(vec![s("CREATE INDEX FOR (n:A) ON (n.x)"), s("MATCH (n:A {x:3}) RETURN n.y"), s("RETURN 1/0")], &Opts::default()).is_err());
+    assert!(db
+        .transaction(
+            vec![s("CREATE INDEX FOR (n:A) ON (n.x)"), s("MATCH (n:A {x:3}) RETURN n.y"), s("RETURN 1/0")],
+            &Opts::default()
+        )
+        .is_err());
     q(&db, "CREATE INDEX FOR (n:A) ON (n.y)");
     assert_eq!(json!(q(&db, "MATCH (n:A {x:3}) RETURN n.y")), json!([[103]]));
 }
@@ -29,7 +39,10 @@ fn f02_variable_length_order_does_not_depend_on_the_planner() {
     let db = mem();
     q(&db, "UNWIND range(1,50) AS i CREATE (:Z {k:i})");
     q(&db, "CREATE (:S {n:1})-[:R {w:1}]->(:S {n:2})-[:R {w:2}]->(:S {n:3})-[:R {w:3}]->(:T {n:4})");
-    assert_eq!(json!(q(&db, "MATCH p = (a:S {n:1})-[r:R*1..3]->(b:T) RETURN [x IN nodes(p) | x.n], [x IN r | x.w]")), json!([[[1, 2, 3, 4], [1, 2, 3]]]));
+    assert_eq!(
+        json!(q(&db, "MATCH p = (a:S {n:1})-[r:R*1..3]->(b:T) RETURN [x IN nodes(p) | x.n], [x IN r | x.w]")),
+        json!([[[1, 2, 3, 4], [1, 2, 3]]])
+    );
 }
 #[test]
 fn f03_drop_index_only_drops_the_kind_named() {
@@ -86,7 +99,9 @@ fn f05_long_comparison_chain() {
 fn f08_list_functions_respect_the_time_limit() {
     let o = Opts { timeout: Duration::from_millis(200), read_only: true, ..Default::default() };
     let t = Instant::now();
-    let e = mem().run("WITH range(1,8000) AS l RETURN size([x IN l WHERE any(y IN l WHERE y < 0)])", Default::default(), &o).unwrap_err();
+    let e = mem()
+        .run("WITH range(1,8000) AS l RETURN size([x IN l WHERE any(y IN l WHERE y < 0)])", Default::default(), &o)
+        .unwrap_err();
     assert!(e.code == "timeout" && t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
 }
 #[test]
@@ -94,7 +109,14 @@ fn f08_one_slow_write_expression_blocks_every_writer() {
     let db = std::sync::Arc::new(mem());
     let d = db.clone();
     let o = Opts { timeout: Duration::from_millis(200), ..Default::default() };
-    let h = std::thread::spawn(move || d.run("WITH range(1,8000) AS l CREATE (:X {v: size([x IN l WHERE any(y IN l WHERE y < 0)])})", Default::default(), &o).is_err());
+    let h = std::thread::spawn(move || {
+        d.run(
+            "WITH range(1,8000) AS l CREATE (:X {v: size([x IN l WHERE any(y IN l WHERE y < 0)])})",
+            Default::default(),
+            &o,
+        )
+        .is_err()
+    });
     std::thread::sleep(Duration::from_millis(50));
     let t = Instant::now();
     q(&db, "CREATE (:Y)");
@@ -113,7 +135,9 @@ fn f09_parsing_is_not_exponential() {
 #[test]
 fn f10_aggregate_over_a_list_variable_is_an_error() {
     let db = mem();
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| db.query("RETURN [x IN [1,2] | count(x)] AS y", J::Null).is_err()));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        db.query("RETURN [x IN [1,2] | count(x)] AS y", J::Null).is_err()
+    }));
     assert_eq!(r.ok(), Some(true));
 }
 #[test]
@@ -136,9 +160,11 @@ fn f12_list_ranges_with_an_index() {
 fn f13_shortest_path_minimum() {
     let db = mem();
     q(&db, "CREATE (a:S {n:1})-[:R]->(b:S {n:2}), (a)-[:R]->(:S {n:3})-[:R]->(b)");
-    match db.query("MATCH (a:S {n:1}), (b:S {n:2}) MATCH p = shortestPath((a)-[:R*2..5]->(b)) RETURN length(p)", J::Null) {
-        Ok(r) => assert_eq!(json!(r.rows), json!([[2]])),
-        Err(_) => {} // refusing a minimum above 1 is fine too
+    // refusing a minimum above 1 is fine too
+    if let Ok(r) =
+        db.query("MATCH (a:S {n:1}), (b:S {n:2}) MATCH p = shortestPath((a)-[:R*2..5]->(b)) RETURN length(p)", J::Null)
+    {
+        assert_eq!(json!(r.rows), json!([[2]]));
     }
 }
 #[test]
@@ -161,7 +187,8 @@ fn f15_merge_on_null() {
 fn f16_union_reads_are_charged_once() {
     let db = mem();
     q(&db, "UNWIND range(1,1000) AS i CREATE (:A {i:i})");
-    let r = db.query("MATCH (n:A) RETURN count(*) AS c UNION ALL MATCH (n:Nope) RETURN count(*) AS c", J::Null).unwrap();
+    let r =
+        db.query("MATCH (n:A) RETURN count(*) AS c UNION ALL MATCH (n:Nope) RETURN count(*) AS c", J::Null).unwrap();
     let t = r.trace.ops.iter().find(|o| o.0.detail == "n:Nope").unwrap();
     assert_eq!(t.1.rows, 0);
 }
@@ -184,33 +211,41 @@ fn f04_deep_values_are_refused_not_stored() {
 /// Each of these used to kill the process or fill its memory. Run on a thread as small as the server's.
 #[test]
 fn f05_hostile_reads_get_an_error() {
-    std::thread::Builder::new().stack_size(2 << 20).spawn(|| {
-        let db = mem();
-        q(&db, "UNWIND range(1,3) AS i CREATE (:A {i:i})");
-        let mut hostile = vec![
-            format!("MATCH (a:A) {} RETURN 1", "WITH a MATCH (a) ".repeat(20000)),
-            format!("{} RETURN 1", "UNWIND [1] AS x WITH 1 AS y ".repeat(20000)),
-            format!("WITH [1] AS x {} RETURN x", "WITH [x] AS x ".repeat(5000)),
-            format!("WITH [1] AS x {} RETURN size(x)", "WITH collect(x) AS x ".repeat(5000)),
-            format!("WITH 'aaaaaaaaaaaaaaaa' AS x {} RETURN size(x)", "WITH x + x AS x ".repeat(60)),
-            format!("WITH range(1,1000) AS x {} RETURN size(x)", "WITH x + x AS x ".repeat(60)),
-        ];
-        let big = "a".repeat(1 << 16);
-        hostile.push(format!("RETURN size(replace('{big}', 'a', '{big}'))"));
-        hostile.push(format!("RETURN size(replace('{big}', '', '{big}'))"));
-        hostile.push(format!("UNWIND range(1,100000) AS i RETURN '{big}' + toString(i) AS s ORDER BY s"));
-        hostile.push(format!("UNWIND range(1,100000) AS i RETURN size(collect('{big}' + toString(i)))"));
-        hostile.push("RETURN size([a IN range(1,100000) | [b IN range(1,100000) | b]])".into());
-        for h in hostile {
-            let t = Instant::now();
-            let r = db.query(&h, J::Null);
-            assert!(r.is_err(), "{} should be refused", &h[..80.min(h.len())]);
-            assert!(t.elapsed() < Duration::from_secs(8), "{} took {:?}", &h[..80.min(h.len())], t.elapsed());
-        }
-        // ordinary long queries still work
-        assert_eq!(json!(q(&db, &format!("WITH 0 AS x {} RETURN x", "WITH x + 1 AS x ".repeat(300)))), json!([[300]]));
-        assert_eq!(q(&db, &format!("MATCH (a:A {{i:1}}) {} RETURN a.i", "MATCH (a) ".repeat(400))).len(), 1);
-    }).unwrap().join().unwrap();
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(|| {
+            let db = mem();
+            q(&db, "UNWIND range(1,3) AS i CREATE (:A {i:i})");
+            let mut hostile = vec![
+                format!("MATCH (a:A) {} RETURN 1", "WITH a MATCH (a) ".repeat(20000)),
+                format!("{} RETURN 1", "UNWIND [1] AS x WITH 1 AS y ".repeat(20000)),
+                format!("WITH [1] AS x {} RETURN x", "WITH [x] AS x ".repeat(5000)),
+                format!("WITH [1] AS x {} RETURN size(x)", "WITH collect(x) AS x ".repeat(5000)),
+                format!("WITH 'aaaaaaaaaaaaaaaa' AS x {} RETURN size(x)", "WITH x + x AS x ".repeat(60)),
+                format!("WITH range(1,1000) AS x {} RETURN size(x)", "WITH x + x AS x ".repeat(60)),
+            ];
+            let big = "a".repeat(1 << 16);
+            hostile.push(format!("RETURN size(replace('{big}', 'a', '{big}'))"));
+            hostile.push(format!("RETURN size(replace('{big}', '', '{big}'))"));
+            hostile.push(format!("UNWIND range(1,100000) AS i RETURN '{big}' + toString(i) AS s ORDER BY s"));
+            hostile.push(format!("UNWIND range(1,100000) AS i RETURN size(collect('{big}' + toString(i)))"));
+            hostile.push("RETURN size([a IN range(1,100000) | [b IN range(1,100000) | b]])".into());
+            for h in hostile {
+                let t = Instant::now();
+                let r = db.query(&h, J::Null);
+                assert!(r.is_err(), "{} should be refused", &h[..80.min(h.len())]);
+                assert!(t.elapsed() < Duration::from_secs(8), "{} took {:?}", &h[..80.min(h.len())], t.elapsed());
+            }
+            // ordinary long queries still work
+            assert_eq!(
+                json!(q(&db, &format!("WITH 0 AS x {} RETURN x", "WITH x + 1 AS x ".repeat(300)))),
+                json!([[300]])
+            );
+            assert_eq!(q(&db, &format!("MATCH (a:A {{i:1}}) {} RETURN a.i", "MATCH (a) ".repeat(400))).len(), 1);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 #[test]
 fn f12_whole_number_float_finds_a_node_by_id() {
@@ -263,7 +298,11 @@ fn f20_failed_queries_leave_a_trace() {
     let db = mem();
     err(&db, "RETURN 1/0");
     err(&db, "CREATE (:A {x:1/0})");
-    let slow = db.run("UNWIND range(1,100000) AS i UNWIND range(1,100000) AS j RETURN count(j)", Default::default(), &Opts { timeout: Duration::from_millis(50), ..Default::default() });
+    let slow = db.run(
+        "UNWIND range(1,100000) AS i UNWIND range(1,100000) AS j RETURN count(j)",
+        Default::default(),
+        &Opts { timeout: Duration::from_millis(50), ..Default::default() },
+    );
     assert_eq!(slow.unwrap_err().code, "timeout");
     let errors: Vec<String> = db.traces().iter().filter_map(|t| t.error.clone()).collect();
     assert!(errors.len() == 3 && errors[0].contains("time limit"), "{errors:?}");
@@ -349,8 +388,15 @@ fn indexes_the_tuner_made_give_way_to_the_users() {
 fn readers_can_not_make_the_tuner_change_the_database() {
     let db = mem();
     q(&db, "UNWIND range(0, 4999) AS i CREATE (:P {age: i % 1000})");
-    let ask = |read_only| for _ in 0..3 {
-        db.run("MATCH (p:P) WHERE p.age = 7 RETURN count(p)", Default::default(), &Opts { read_only, ..Default::default() }).unwrap();
+    let ask = |read_only| {
+        for _ in 0..3 {
+            db.run(
+                "MATCH (p:P) WHERE p.age = 7 RETURN count(p)",
+                Default::default(),
+                &Opts { read_only, ..Default::default() },
+            )
+            .unwrap();
+        }
     };
     ask(true);
     assert!(db.auto_tune(&Opts::default()).unwrap().is_empty());
@@ -365,17 +411,33 @@ fn averages_of_big_numbers_and_lists_with_gaps() {
     let one = |q: &str| db.query(q, J::Null).unwrap().rows[0][0].clone();
     assert_eq!(one("UNWIND [9000000000000000000, 9000000000000000000] AS x RETURN avg(x)"), json!(9e18));
     assert!(db.query("UNWIND [9000000000000000000, 9000000000000000000] AS x RETURN sum(x)", J::Null).is_err());
-    assert_eq!(one("UNWIND [9000000000000000000, 9000000000000000000, -9000000000000000000] AS x RETURN sum(x)"), json!(9000000000000000000i64));
-    assert_eq!((one("RETURN [1, null] = [1, null]"), one("RETURN [1, null] = [2, null]"), one("RETURN [1, 2] = [1, 2.0]")), (J::Null, json!(false), json!(true)));
+    assert_eq!(
+        one("UNWIND [9000000000000000000, 9000000000000000000, -9000000000000000000] AS x RETURN sum(x)"),
+        json!(9000000000000000000i64)
+    );
+    assert_eq!(
+        (one("RETURN [1, null] = [1, null]"), one("RETURN [1, null] = [2, null]"), one("RETURN [1, 2] = [1, 2.0]")),
+        (J::Null, json!(false), json!(true))
+    );
 }
 
 #[test]
 fn a_write_that_waited_too_long_is_not_carried_out() {
     let db = std::sync::Arc::new(mem());
     let d = db.clone();
-    let hog = std::thread::spawn(move || d.run("UNWIND range(1, 100000) AS i CREATE (:X {i: i})", Default::default(), &Opts { timeout: std::time::Duration::from_secs(20), ..Default::default() }));
+    let hog = std::thread::spawn(move || {
+        d.run(
+            "UNWIND range(1, 100000) AS i CREATE (:X {i: i})",
+            Default::default(),
+            &Opts { timeout: std::time::Duration::from_secs(20), ..Default::default() },
+        )
+    });
     std::thread::sleep(std::time::Duration::from_millis(30));
-    let e = db.run("CREATE (:Late)", Default::default(), &Opts { timeout: std::time::Duration::from_millis(1), ..Default::default() });
+    let e = db.run(
+        "CREATE (:Late)",
+        Default::default(),
+        &Opts { timeout: std::time::Duration::from_millis(1), ..Default::default() },
+    );
     hog.join().unwrap().unwrap();
     assert_eq!(e.unwrap_err().code, "timeout");
     assert_eq!(q(&db, "MATCH (l:Late) RETURN count(l)")[0][0], json!(0));

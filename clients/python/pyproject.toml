@@ -6,6 +6,9 @@ build-backend = "setuptools.build_meta"
 name = "hopdb"
 version = "0.2.0"
 description = "Client for hopdb, the database that speeds itself up"
+license = "MIT"
+authors = [{ name = "Kelvin Godwin Anaman" }]
+urls = { Homepage = "https://anamankev.github.io/anamandb/", Source = "https://github.com/anamankev/anamandb" }
 requires-python = ">=3.10"
 
 [tool.setuptools]

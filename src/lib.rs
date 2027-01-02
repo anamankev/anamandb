@@ -54,7 +54,15 @@ impl From<String> for Error {
 macro_rules! storage {
     ($($t:ty),*) => { $(impl From<$t> for Error { fn from(e: $t) -> Self { Error::storage(e.to_string()) } })* };
 }
-storage!(redb::Error, redb::StorageError, redb::TableError, redb::TransactionError, redb::CommitError, redb::DatabaseError, std::io::Error);
+storage!(
+    redb::Error,
+    redb::StorageError,
+    redb::TableError,
+    redb::TransactionError,
+    redb::CommitError,
+    redb::DatabaseError,
+    std::io::Error
+);
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)

@@ -24,19 +24,30 @@ pub fn load(db: &Db) -> Res<()> {
         s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (s >> 33) % n
     };
-    let first = ["Ada", "Alan", "Grace", "Edsger", "Barbara", "Donald", "Leslie", "Radia", "Ken", "Dennis", "Margaret", "Tony", "Frances", "John", "Niklaus", "Shafi"];
+    let first = [
+        "Ada", "Alan", "Grace", "Edsger", "Barbara", "Donald", "Leslie", "Radia", "Ken", "Dennis", "Margaret", "Tony",
+        "Frances", "John", "Niklaus", "Shafi",
+    ];
     let team = ["Storage", "Query", "Search", "Networking", "Console"];
     let people: Vec<J> = (0..2000).map(|i| json!({"id": i, "name": format!("{} {}", first[r(16) as usize], i), "team": team[r(5) as usize], "age": 20 + r(45)})).collect();
-    let follows: Vec<J> = (0..16000).map(|_| json!([r(2000), (r(2000) * r(2000)) / 2000])).filter(|e| e[0] != e[1]).collect();
+    let follows: Vec<J> =
+        (0..16000).map(|_| json!([r(2000), (r(2000) * r(2000)) / 2000])).filter(|e| e[0] != e[1]).collect();
     let notes = [
-        ("Durability", "Every commit is synced to disk before the client hears OK"), ("Durability", "After a crash the last committed snapshot is what opens"),
-        ("Durability", "Simulated power loss drops random unsynced writes and reopens"), ("Queries", "The planner starts at the cheapest node and expands along rare relationships"),
-        ("Queries", "Rows flow in batches so timing every operator costs almost nothing"), ("Queries", "Shortest path grows a search from both ends at once"),
-        ("Search", "Vector search finds passages that point in a similar direction"), ("Search", "Keyword ranking rewards rare words in short passages"),
-        ("Search", "Rank fusion merges keyword and vector results without comparing scores"), ("Tuning", "An index is kept only when it makes the slow query faster"),
-        ("Tuning", "Scans that read many nodes to keep a few are the first thing to fix"), ("Snapshots", "Readers never block the writer and always see one moment in time"),
+        ("Durability", "Every commit is synced to disk before the client hears OK"),
+        ("Durability", "After a crash the last committed snapshot is what opens"),
+        ("Durability", "Simulated power loss drops random unsynced writes and reopens"),
+        ("Queries", "The planner starts at the cheapest node and expands along rare relationships"),
+        ("Queries", "Rows flow in batches so timing every operator costs almost nothing"),
+        ("Queries", "Shortest path grows a search from both ends at once"),
+        ("Search", "Vector search finds passages that point in a similar direction"),
+        ("Search", "Keyword ranking rewards rare words in short passages"),
+        ("Search", "Rank fusion merges keyword and vector results without comparing scores"),
+        ("Tuning", "An index is kept only when it makes the slow query faster"),
+        ("Tuning", "Scans that read many nodes to keep a few are the first thing to fix"),
+        ("Snapshots", "Readers never block the writer and always see one moment in time"),
     ];
-    let notes: Vec<J> = notes.iter().map(|(t, b)| json!({"topic": t, "body": b, "emb": toy_embedding(b), "by": r(2000)})).collect();
+    let notes: Vec<J> =
+        notes.iter().map(|(t, b)| json!({"topic": t, "body": b, "emb": toy_embedding(b), "by": r(2000)})).collect();
     for (q, p) in [
         ("CREATE TEXT INDEX FOR (p:Passage) ON (p.body)", J::Null),
         ("CREATE VECTOR INDEX FOR (p:Passage) ON (p.emb) DIM 64", J::Null),

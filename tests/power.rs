@@ -12,7 +12,12 @@ fn acknowledged_writes_survive_power_loss() {
     let mut cuts = 0;
     for _ in 0..12 {
         let disk = Arc::new(Mutex::new(Disk::new(vec![], 1 + r.n(1 << 40))));
-        let open = |d: &Arc<Mutex<Disk>>| hopdb::Db::with(redb::Database::builder().set_cache_size(4 << 20).create_with_backend(Fake(d.clone())).unwrap()).unwrap();
+        let open = |d: &Arc<Mutex<Disk>>| {
+            hopdb::Db::with(
+                redb::Database::builder().set_cache_size(4 << 20).create_with_backend(Fake(d.clone())).unwrap(),
+            )
+            .unwrap()
+        };
         let db = Arc::new(open(&disk));
         q(&db, "CREATE UNIQUE INDEX FOR (n:N) ON (n.i)");
         q(&db, "CREATE (:N {i: 0})");

@@ -8,27 +8,96 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub enum OpKind {
-    AllNodes { slot: usize },
-    LabelScan { slot: usize, label: Option<u32> },
-    NodeById { slot: usize, id: Ex },
+    AllNodes {
+        slot: usize,
+    },
+    LabelScan {
+        slot: usize,
+        label: Option<u32>,
+    },
+    NodeById {
+        slot: usize,
+        id: Ex,
+    },
     /// `many`: the expression is a list of values. Falls back to a label scan for values an index can't hold.
-    IndexSeek { slot: usize, index: u32, label: u32, key: Ex, many: bool },
-    IndexRange { slot: usize, index: u32, label: u32, lo: Option<(Ex, bool)>, hi: Option<(Ex, bool)>, prefix: Option<Ex> },
+    IndexSeek {
+        slot: usize,
+        index: u32,
+        label: u32,
+        key: Ex,
+        many: bool,
+    },
+    IndexRange {
+        slot: usize,
+        index: u32,
+        label: u32,
+        lo: Option<(Ex, bool)>,
+        hi: Option<(Ex, bool)>,
+        prefix: Option<Ex>,
+    },
     /// Several of the two above could do it. Each run reads the one with the fewest matches.
-    IndexPick { slot: usize, label: u32, from: Vec<OpKind> },
-    Expand { from: usize, rel: usize, to: usize, into: bool, dir: Dir, types: Option<Vec<u32>> },
-    VarExpand { rev: bool, from: usize, rel: usize, to: usize, into: bool, dir: Dir, types: Option<Vec<u32>>, min: u32, max: u32, props: Option<Ex>, prune: bool },
-    Shortest { from: usize, rel: usize, to: usize, dir: Dir, types: Option<Vec<u32>>, min: u32, max: u32, props: Option<Ex> },
-    Path { slot: usize, start: usize, rels: Vec<usize> },
+    IndexPick {
+        slot: usize,
+        label: u32,
+        from: Vec<OpKind>,
+    },
+    Expand {
+        from: usize,
+        rel: usize,
+        to: usize,
+        into: bool,
+        dir: Dir,
+        types: Option<Vec<u32>>,
+    },
+    VarExpand {
+        rev: bool,
+        from: usize,
+        rel: usize,
+        to: usize,
+        into: bool,
+        dir: Dir,
+        types: Option<Vec<u32>>,
+        min: u32,
+        max: u32,
+        props: Option<Ex>,
+        prune: bool,
+    },
+    Shortest {
+        from: usize,
+        rel: usize,
+        to: usize,
+        dir: Dir,
+        types: Option<Vec<u32>>,
+        min: u32,
+        max: u32,
+        props: Option<Ex>,
+    },
+    Path {
+        slot: usize,
+        start: usize,
+        rels: Vec<usize>,
+    },
     Filter(Ex),
-    Unwind { ex: Ex, slot: usize },
-    Call { name: String, args: Vec<Ex>, outs: Vec<(usize, usize)> },
+    Unwind {
+        ex: Ex,
+        slot: usize,
+    },
+    Call {
+        name: String,
+        args: Vec<Ex>,
+        outs: Vec<(usize, usize)>,
+    },
     Optional(Vec<Op>),
     // sinks and writes
     Project(Project),
     Collect,
     Create(Vec<Make>),
-    Merge { find: Vec<Op>, make: Make, on_create: Vec<SetOp>, on_match: Vec<SetOp> },
+    Merge {
+        find: Vec<Op>,
+        make: Make,
+        on_create: Vec<SetOp>,
+        on_match: Vec<SetOp>,
+    },
     Set(Vec<SetOp>),
     Delete(bool, Vec<Ex>),
 }
@@ -143,7 +212,9 @@ struct C<'a> {
 fn walk(e: &Ex, f: &mut dyn FnMut(&Ex)) {
     f(e);
     match e {
-        Ex::Prop(a, _) | Ex::Not(a) | Ex::Neg(a) | Ex::IsNull(a, _) | Ex::Labels(a, _) | Ex::LabelIds(a, _) => walk(a, f),
+        Ex::Prop(a, _) | Ex::Not(a) | Ex::Neg(a) | Ex::IsNull(a, _) | Ex::Labels(a, _) | Ex::LabelIds(a, _) => {
+            walk(a, f)
+        }
         Ex::Bin(_, a, b) | Ex::Index(a, b) | Ex::Quant(_, _, a, b) => {
             walk(a, f);
             walk(b, f)
@@ -195,7 +266,9 @@ fn walk_kind(k: &OpKind, f: &mut dyn FnMut(&Ex)) {
             props.iter().for_each(|e| walk(e, f))
         }
         OpKind::IndexSeek { key, .. } => walk(key, f),
-        OpKind::IndexRange { lo, hi, prefix, .. } => lo.iter().chain(hi).map(|x| &x.0).chain(prefix).for_each(|e| walk(e, f)),
+        OpKind::IndexRange { lo, hi, prefix, .. } => {
+            lo.iter().chain(hi).map(|x| &x.0).chain(prefix).for_each(|e| walk(e, f))
+        }
         OpKind::NodeById { id, .. } => walk(id, f),
         OpKind::Filter(e) => walk(e, f),
         _ => {}
@@ -217,8 +290,13 @@ fn slots(e: &Ex) -> Vec<usize> {
         Ex::Slot(s) => v.push(*s),
         Ex::Distinct(a, b) => v.extend([*a, *b]),
         Ex::Sub(ops) => ops.iter().for_each(|o| match &o.kind {
-            OpKind::AllNodes { slot } | OpKind::LabelScan { slot, .. } | OpKind::NodeById { slot, .. } | OpKind::IndexSeek { slot, .. }
-            | OpKind::IndexRange { slot, .. } | OpKind::IndexPick { slot, .. } | OpKind::Path { slot, .. } => own.push(*slot),
+            OpKind::AllNodes { slot }
+            | OpKind::LabelScan { slot, .. }
+            | OpKind::NodeById { slot, .. }
+            | OpKind::IndexSeek { slot, .. }
+            | OpKind::IndexRange { slot, .. }
+            | OpKind::IndexPick { slot, .. }
+            | OpKind::Path { slot, .. } => own.push(*slot),
             OpKind::Expand { rel, to, into, .. } | OpKind::VarExpand { rel, to, into, .. } => {
                 own.push(*rel);
                 if !into {
@@ -264,8 +342,25 @@ pub fn show(e: &Ex, n: &dyn Fn(usize) -> String) -> String {
         Ex::Bin(o, a, b) => {
             use Bin::*;
             let o = match o {
-                Or => "OR", Xor => "XOR", And => "AND", Eq => "=", Ne => "<>", Lt => "<", Le => "<=", Gt => ">", Ge => ">=", In => "IN",
-                Starts => "STARTS WITH", Ends => "ENDS WITH", Contains => "CONTAINS", Add => "+", Sub => "-", Mul => "*", Div => "/", Mod => "%", Pow => "^",
+                Or => "OR",
+                Xor => "XOR",
+                And => "AND",
+                Eq => "=",
+                Ne => "<>",
+                Lt => "<",
+                Le => "<=",
+                Gt => ">",
+                Ge => ">=",
+                In => "IN",
+                Starts => "STARTS WITH",
+                Ends => "ENDS WITH",
+                Contains => "CONTAINS",
+                Add => "+",
+                Sub => "-",
+                Mul => "*",
+                Div => "/",
+                Mod => "%",
+                Pow => "^",
             };
             format!("{} {o} {}", s(a), s(b))
         }
@@ -313,10 +408,21 @@ impl C<'_> {
         let id = self.descs.len();
         self.descs.push(Desc { name, detail, est: self.rows, depth: self.depth, wants: None, under: None });
         let mut inner: Vec<usize> = vec![];
-        let mut subs = |e: &Ex| walk(e, &mut |x| if let Ex::Sub(o) = x { inner.extend(o.iter().map(|o| o.id)) });
+        let mut subs = |e: &Ex| {
+            walk(e, &mut |x| {
+                if let Ex::Sub(o) = x {
+                    inner.extend(o.iter().map(|o| o.id))
+                }
+            })
+        };
         match &kind {
             OpKind::Filter(e) => subs(e),
-            OpKind::Project(p) => p.items.iter().chain(p.order.iter().map(|o| &o.0)).chain(p.aggs.iter().filter_map(|a| a.arg.as_ref())).for_each(subs),
+            OpKind::Project(p) => p
+                .items
+                .iter()
+                .chain(p.order.iter().map(|o| &o.0))
+                .chain(p.aggs.iter().filter_map(|a| a.arg.as_ref()))
+                .for_each(subs),
             _ => {}
         }
         if let OpKind::Optional(o) | OpKind::Merge { find: o, .. } = &kind {
@@ -358,9 +464,15 @@ impl C<'_> {
             Ex::Index(x, y) => Ex::Index(b(self, x)?, b(self, y)?),
             Ex::Slice(x, y, z) => Ex::Slice(b(self, x)?, ob(self, y)?, ob(self, z)?),
             Ex::Func(n, d, v) => {
-                if !is_agg(n) && !crate::exec::FUNCS.iter().any(|(f, lo, hi)| f == n && (*lo..=*hi).contains(&v.len())) {
+                if !is_agg(n) && !crate::exec::FUNCS.iter().any(|(f, lo, hi)| f == n && (*lo..=*hi).contains(&v.len()))
+                {
                     let known = crate::exec::FUNCS.iter().any(|f| f.0 == n);
-                    return Err(if known { format!("wrong number of arguments for {n}()") } else { format!("unknown function {n}()") }.into());
+                    return Err(if known {
+                        format!("wrong number of arguments for {n}()")
+                    } else {
+                        format!("unknown function {n}()")
+                    }
+                    .into());
                 }
                 if is_agg(n) && !self.locals.is_empty() {
                     return Err("an aggregate can't be used inside a list expression".into());
@@ -372,7 +484,11 @@ impl C<'_> {
             }
             Ex::List(v) => Ex::List(v.iter().map(|x| self.ex(x)).collect::<Res<_>>()?),
             Ex::Map(v) => Ex::Map(v.iter().map(|(k, x)| Ok((k.clone(), self.ex(x)?))).collect::<Res<_>>()?),
-            Ex::Case(s, w, e) => Ex::Case(ob(self, s)?, w.iter().map(|(x, y)| Ok((self.ex(x)?, self.ex(y)?))).collect::<Res<_>>()?, ob(self, e)?),
+            Ex::Case(s, w, e) => Ex::Case(
+                ob(self, s)?,
+                w.iter().map(|(x, y)| Ok((self.ex(x)?, self.ex(y)?))).collect::<Res<_>>()?,
+                ob(self, e)?,
+            ),
             Ex::Comp(v, l, f, m) => {
                 let l = b(self, l)?;
                 self.locals.push(v.clone());
@@ -449,7 +565,8 @@ impl C<'_> {
             done: bool,
         }
         let before = self.width;
-        let (mut nodes, mut rels, mut preds, mut paths): (Vec<N>, Vec<R>, Vec<Ex>, Vec<_>) = (vec![], vec![], vec![], vec![]);
+        let (mut nodes, mut rels, mut preds, mut paths): (Vec<N>, Vec<R>, Vec<Ex>, Vec<_>) =
+            (vec![], vec![], vec![], vec![]);
         let mut raw = vec![];
         for p in pats {
             let mut ix = vec![];
@@ -477,7 +594,16 @@ impl C<'_> {
                 if let (Some(p), None) = (&r.props, &r.range) {
                     raw.push((slot, p));
                 }
-                rels.push(R { a: ix[i], b: ix[i + 1], slot, p: r, types: self.types(&r.types), shortest: p.shortest, named: r.var.is_some() || p.var.is_some(), done: false });
+                rels.push(R {
+                    a: ix[i],
+                    b: ix[i + 1],
+                    slot,
+                    p: r,
+                    types: self.types(&r.types),
+                    shortest: p.shortest,
+                    named: r.var.is_some() || p.var.is_some(),
+                    done: false,
+                });
             }
             if let Some(v) = &p.var {
                 if self.get(v).is_some() {
@@ -492,7 +618,11 @@ impl C<'_> {
                 Ex::Map(m) => {
                     for (k, v) in m {
                         let v = self.plain(v, "a pattern")?;
-                        preds.push(Ex::Bin(Bin::Eq, Box::new(Ex::Prop(Box::new(Ex::Slot(slot)), k.clone())), Box::new(v)));
+                        preds.push(Ex::Bin(
+                            Bin::Eq,
+                            Box::new(Ex::Prop(Box::new(Ex::Slot(slot)), k.clone())),
+                            Box::new(v),
+                        ));
                     }
                 }
                 p => preds.push(Ex::Func("matches".into(), false, vec![Ex::Slot(slot), p.clone()])),
@@ -521,25 +651,34 @@ impl C<'_> {
         // labels on nodes that were bound earlier still have to be checked
         for n in &nodes {
             if bound[n.slot] && !n.labels.is_empty() {
-                preds.push(Ex::LabelIds(Box::new(Ex::Slot(n.slot)), n.labels.iter().map(|l| self.cat.label(l)).collect()));
+                preds.push(Ex::LabelIds(
+                    Box::new(Ex::Slot(n.slot)),
+                    n.labels.iter().map(|l| self.cat.label(l)).collect(),
+                ));
             }
         }
         loop {
             // path values, then every predicate whose inputs are ready
             for (s, start, rs) in &paths {
                 if !bound[*s] && bound[*start] && rs.iter().all(|r| bound[*r]) {
-                    let o = self.op("BuildPath", self.slot_name(*s), OpKind::Path { slot: *s, start: *start, rels: rs.clone() });
+                    let o = self.op(
+                        "BuildPath",
+                        self.slot_name(*s),
+                        OpKind::Path { slot: *s, start: *start, rels: rs.clone() },
+                    );
                     ops.push(o);
                     bound[*s] = true;
                 }
             }
-            let (ready, later): (Vec<_>, Vec<_>) = preds.into_iter().partition(|p| slots(p).iter().all(|s| *s >= bound.len() || bound[*s]));
+            let (ready, later): (Vec<_>, Vec<_>) =
+                preds.into_iter().partition(|p| slots(p).iter().all(|s| *s >= bound.len() || bound[*s]));
             preds = later;
             for p in ready {
                 self.rows = (self.rows * if matches!(p, Ex::Distinct(..)) { 1.0 } else { 0.3 }).max(1.0);
                 let d = match &p {
                     Ex::LabelIds(e, ids) => {
-                        let l: Vec<_> = ids.iter().map(|i| i.map_or("(unknown label)", |i| &self.cat.labels[i as usize])).collect();
+                        let l: Vec<_> =
+                            ids.iter().map(|i| i.map_or("(unknown label)", |i| &self.cat.labels[i as usize])).collect();
                         format!("{}:{}", self.text(e), l.join(":"))
                     }
                     p => self.text(p),
@@ -556,7 +695,13 @@ impl C<'_> {
                 }
                 let lab = |n: &N| n.labels.first().and_then(|l| self.cat.label(l));
                 let cost = |from: usize| self.fan(&r.types, r.p.dir, r.p.range, lab(&nodes[from]));
-                let (c, rev) = if a && b { (cost(r.a) * 0.01, false) } else if a { (cost(r.a), false) } else { (cost(r.b), true) };
+                let (c, rev) = if a && b {
+                    (cost(r.a) * 0.01, false)
+                } else if a {
+                    (cost(r.a), false)
+                } else {
+                    (cost(r.b), true)
+                };
                 if best.is_none_or(|x| c < x.0) {
                     best = Some((c, i, rev));
                 }
@@ -572,9 +717,21 @@ impl C<'_> {
                 };
                 let into = bound[to];
                 self.rows = (self.rows * c).max(1.0);
-                let star = r.p.range.map_or(String::new(), |(a, b)| if b == u32::MAX { format!("*{a}..") } else { format!("*{a}..{b}") });
-                let d = format!("({}){}[{}{star}]{}({})", self.slot_name(from), if dir == Dir::In { "<-" } else { "-" },
-                    if r.p.types.is_empty() { String::new() } else { format!(":{}", r.p.types.join("|")) }, if dir == Dir::Out { "->" } else { "-" }, self.slot_name(to));
+                let star = r.p.range.map_or(String::new(), |(a, b)| {
+                    if b == u32::MAX {
+                        format!("*{a}..")
+                    } else {
+                        format!("*{a}..{b}")
+                    }
+                });
+                let d = format!(
+                    "({}){}[{}{star}]{}({})",
+                    self.slot_name(from),
+                    if dir == Dir::In { "<-" } else { "-" },
+                    if r.p.types.is_empty() { String::new() } else { format!(":{}", r.p.types.join("|")) },
+                    if dir == Dir::Out { "->" } else { "-" },
+                    self.slot_name(to)
+                );
                 let (types, named, shortest) = (r.types.clone(), r.named, r.shortest);
                 let props = match (&r.p.range, &r.p.props) {
                     (Some(_), Some(p)) => Some(self.plain(p, "a pattern")?),
@@ -582,11 +739,23 @@ impl C<'_> {
                 };
                 let distinct_used = preds.iter().any(|p| slots(p).contains(&slot));
                 let o = match r_range(&rels[i].p.range) {
-                    None => self.op(if into { "ExpandInto" } else { "Expand" }, d, OpKind::Expand { from, rel: slot, to, into, dir, types }),
-                    Some((min, max)) if shortest => self.op("ShortestPath", d, OpKind::Shortest { from, rel: slot, to, dir, types, min, max, props }),
+                    None => self.op(
+                        if into { "ExpandInto" } else { "Expand" },
+                        d,
+                        OpKind::Expand { from, rel: slot, to, into, dir, types },
+                    ),
+                    Some((min, max)) if shortest => self.op(
+                        "ShortestPath",
+                        d,
+                        OpKind::Shortest { from, rel: slot, to, dir, types, min, max, props },
+                    ),
                     Some((min, max)) => {
                         let prune = prune && !named && !distinct_used && min == 1;
-                        self.op(if prune { "ReachExpand" } else { "VarExpand" }, d, OpKind::VarExpand { rev, from, rel: slot, to, into, dir, types, min, max, props, prune })
+                        self.op(
+                            if prune { "ReachExpand" } else { "VarExpand" },
+                            d,
+                            OpKind::VarExpand { rev, from, rel: slot, to, into, dir, types, min, max, props, prune },
+                        )
                     }
                 };
                 ops.push(o);
@@ -596,7 +765,10 @@ impl C<'_> {
                     bound[to] = true;
                     let n = nodes.iter().find(|n| n.slot == to).unwrap();
                     if !n.labels.is_empty() {
-                        preds.push(Ex::LabelIds(Box::new(Ex::Slot(to)), n.labels.iter().map(|l| self.cat.label(l)).collect()));
+                        preds.push(Ex::LabelIds(
+                            Box::new(Ex::Slot(to)),
+                            n.labels.iter().map(|l| self.cat.label(l)).collect(),
+                        ));
                     }
                 }
                 continue;
@@ -622,7 +794,8 @@ impl C<'_> {
             self.descs[o.id].wants = wants;
             ops.push(o);
             bound[nodes[i].slot] = true;
-            let rest: Vec<_> = nodes[i].labels.iter().map(|l| self.cat.label(l)).filter(|l| l.is_none() || *l != covered).collect();
+            let rest: Vec<_> =
+                nodes[i].labels.iter().map(|l| self.cat.label(l)).filter(|l| l.is_none() || *l != covered).collect();
             if !rest.is_empty() {
                 preds.push(Ex::LabelIds(Box::new(Ex::Slot(nodes[i].slot)), rest));
             }
@@ -634,7 +807,13 @@ impl C<'_> {
     }
 
     #[allow(clippy::type_complexity)]
-    fn anchor(&self, slot: usize, labels: &[String], preds: &[Ex], bound: &[bool]) -> (f64, &'static str, String, OpKind, Option<(String, String)>) {
+    fn anchor(
+        &self,
+        slot: usize,
+        labels: &[String],
+        preds: &[Ex],
+        bound: &[bool],
+    ) -> (f64, &'static str, String, OpKind, Option<(String, String)>) {
         let me = self.slot_name(slot);
         let free = |e: &Ex| slots(e).iter().all(|s| *s < bound.len() && bound[*s]);
         let mut wants = None;
@@ -647,8 +826,16 @@ impl C<'_> {
                 if !free(r) {
                     continue;
                 }
-                if op == Bin::Eq && matches!(&**l, Ex::Func(f, _, v) if f == "id" && matches!(v[0], Ex::Slot(s) if s == slot)) {
-                    return (1.0, "NodeById", format!("{me} = {}", self.text(r)), OpKind::NodeById { slot, id: (**r).clone() }, None);
+                if op == Bin::Eq
+                    && matches!(&**l, Ex::Func(f, _, v) if f == "id" && matches!(v[0], Ex::Slot(s) if s == slot))
+                {
+                    return (
+                        1.0,
+                        "NodeById",
+                        format!("{me} = {}", self.text(r)),
+                        OpKind::NodeById { slot, id: (**r).clone() },
+                        None,
+                    );
                 }
                 let Ex::Prop(o, prop) = &**l else { continue };
                 if !matches!(**o, Ex::Slot(s) if s == slot) {
@@ -669,7 +856,8 @@ impl C<'_> {
                     match op {
                         Bin::Eq | Bin::In => {
                             let many = op == Bin::In;
-                            let c = if uniq { 1.0 } else { (self.per_key)(ix).clamp(1.0, n.max(1.0)) } * if many { 10.0 } else { 1.0 };
+                            let c = if uniq { 1.0 } else { (self.per_key)(ix).clamp(1.0, n.max(1.0)) }
+                                * if many { 10.0 } else { 1.0 };
                             let d = format!("{d} {} {}", if many { "IN" } else { "=" }, self.text(r));
                             let k = OpKind::IndexSeek { slot, index: ix.id, label, key: (**r).clone(), many };
                             if uniq && !many {
@@ -695,23 +883,36 @@ impl C<'_> {
             }
         }
         for (index, label, d, lo, hi, prefix) in ranges {
-            let c = self.cat.label_n[label as usize] as f64 * if lo.is_some() && hi.is_some() || prefix.is_some() { 0.1 } else { 0.3 };
+            let c = self.cat.label_n[label as usize] as f64
+                * if lo.is_some() && hi.is_some() || prefix.is_some() { 0.1 } else { 0.3 };
             found.push((c, "IndexRange", d, OpKind::IndexRange { slot, index, label, lo, hi, prefix }));
         }
         if found.len() > 1 {
             let c = found.iter().map(|f| f.0).fold(f64::MAX, f64::min);
             let d = found.iter().map(|f| f.2.as_str()).collect::<Vec<_>>().join(" or ");
             let from: Vec<OpKind> = found.into_iter().map(|f| f.3).collect();
-            let label = match &from[0] { OpKind::IndexSeek { label, .. } | OpKind::IndexRange { label, .. } => *label, _ => unreachable!() };
+            let label = match &from[0] {
+                OpKind::IndexSeek { label, .. } | OpKind::IndexRange { label, .. } => *label,
+                _ => unreachable!(),
+            };
             return (c, "IndexPick", d, OpKind::IndexPick { slot, label, from }, wants);
         }
         if let Some((c, n, d, k)) = found.pop() {
             return (c, n, d, k, wants);
         }
         // the rarest label
-        let l = labels.iter().map(|l| (self.cat.label(l), l)).min_by_key(|(i, _)| i.map_or(0, |i| self.cat.label_n[i as usize]));
+        let l = labels
+            .iter()
+            .map(|l| (self.cat.label(l), l))
+            .min_by_key(|(i, _)| i.map_or(0, |i| self.cat.label_n[i as usize]));
         match l {
-            Some((id, n)) => (id.map_or(0.0, |i| self.cat.label_n[i as usize] as f64), "LabelScan", format!("{me}:{n}"), OpKind::LabelScan { slot, label: id }, wants),
+            Some((id, n)) => (
+                id.map_or(0.0, |i| self.cat.label_n[i as usize] as f64),
+                "LabelScan",
+                format!("{me}:{n}"),
+                OpKind::LabelScan { slot, label: id },
+                wants,
+            ),
             None => (self.cat.nodes as f64 * 1.1, "AllNodesScan", me, OpKind::AllNodes { slot }, None),
         }
     }
@@ -723,7 +924,11 @@ impl C<'_> {
             let props = n.props.as_ref().map(|e| self.plain(e, "CREATE")).transpose()?;
             let known = n.var.as_ref().and_then(|v| self.get(v));
             if known.is_some() && (props.is_some() || !n.labels.is_empty()) {
-                return Err(format!("`{}` is already defined, so it can't be given labels or properties here", n.var.as_ref().unwrap()).into());
+                return Err(format!(
+                    "`{}` is already defined, so it can't be given labels or properties here",
+                    n.var.as_ref().unwrap()
+                )
+                .into());
             }
             let s = known.unwrap_or_else(|| self.fresh(n.var.as_deref()));
             m.nodes.push((s, known.is_some(), n.labels.clone(), props));
@@ -752,14 +957,16 @@ impl C<'_> {
 
     fn sets(&mut self, v: &[SetItem]) -> Res<Vec<SetOp>> {
         let var = |c: &Self, n: &String| c.get(n).ok_or_else(|| crate::Error::from(format!("`{n}` is not defined")));
-        v.iter().map(|s| {
-            Ok(match s {
-                SetItem::Prop(t, p, e) => SetOp::Prop(self.ex(t)?, p.clone(), self.plain(e, "SET")?),
-                SetItem::All(n, e, m) => SetOp::All(var(self, n)?, self.plain(e, "SET")?, *m),
-                SetItem::Labels(n, l) => SetOp::Labels(var(self, n)?, l.clone(), true),
-                SetItem::Unlabel(n, l) => SetOp::Labels(var(self, n)?, l.clone(), false),
+        v.iter()
+            .map(|s| {
+                Ok(match s {
+                    SetItem::Prop(t, p, e) => SetOp::Prop(self.ex(t)?, p.clone(), self.plain(e, "SET")?),
+                    SetItem::All(n, e, m) => SetOp::All(var(self, n)?, self.plain(e, "SET")?, *m),
+                    SetItem::Labels(n, l) => SetOp::Labels(var(self, n)?, l.clone(), true),
+                    SetItem::Unlabel(n, l) => SetOp::Labels(var(self, n)?, l.clone(), false),
+                })
             })
-        }).collect()
+            .collect()
     }
 
     fn project(&mut self, p: &Proj) -> Res<(Op, Vec<String>)> {
@@ -791,7 +998,13 @@ impl C<'_> {
             let e = if order_out {
                 let s = to_columns(e, &items);
                 let mut stray = None;
-                walk(&s, &mut |x| if let Ex::Var(v) = x { stray = Some(v.clone()) } else if matches!(x, Ex::CountStar | Ex::Exists(..)) { stray = Some("this expression".into()) });
+                walk(&s, &mut |x| {
+                    if let Ex::Var(v) = x {
+                        stray = Some(v.clone())
+                    } else if matches!(x, Ex::CountStar | Ex::Exists(..)) {
+                        stray = Some("this expression".into())
+                    }
+                });
                 if let Some(v) = stray {
                     return Err(format!("ORDER BY can only use returned columns here, and `{v}` isn't one").into());
                 }
@@ -809,16 +1022,55 @@ impl C<'_> {
                 return Err("SKIP and LIMIT can't use variables".into());
             }
         }
-        self.next_nest = out.iter().map(|e| self.deep(e) + aggs.iter().filter(|a| a.name == "collect").filter_map(|a| a.arg.as_ref()).map(|e| self.deep(e) + 1).max().unwrap_or(0)).collect();
+        self.next_nest = out
+            .iter()
+            .map(|e| {
+                self.deep(e)
+                    + aggs
+                        .iter()
+                        .filter(|a| a.name == "collect")
+                        .filter_map(|a| a.arg.as_ref())
+                        .map(|e| self.deep(e) + 1)
+                        .max()
+                        .unwrap_or(0)
+            })
+            .collect();
         if self.next_nest.iter().any(|n| *n > 400) {
             return Err("the query builds lists nested too deeply".into());
         }
-        let mut d = names.iter().map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(", ");
+        let mut d =
+            names.iter().map(|n| n.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(", ");
         if d.len() > 90 {
             d = d.chars().take(90).collect::<String>() + "..";
         }
-        let name = if grouped { "Aggregate" } else if p.distinct { "Distinct" } else if !order.is_empty() { if limit.is_some() { "TopK" } else { "Sort" } } else { "Project" };
-        let op = self.op(name, d, OpKind::Project(Project { items: out, aggs, keys, grouped, distinct: p.distinct, order, order_out, skip, limit }));
+        let name = if grouped {
+            "Aggregate"
+        } else if p.distinct {
+            "Distinct"
+        } else if !order.is_empty() {
+            if limit.is_some() {
+                "TopK"
+            } else {
+                "Sort"
+            }
+        } else {
+            "Project"
+        };
+        let op = self.op(
+            name,
+            d,
+            OpKind::Project(Project {
+                items: out,
+                aggs,
+                keys,
+                grouped,
+                distinct: p.distinct,
+                order,
+                order_out,
+                skip,
+                limit,
+            }),
+        );
         Ok((op, names))
     }
 }
@@ -886,10 +1138,12 @@ fn to_columns(e: &Ex, items: &[(Ex, String)]) -> Ex {
     map(e.clone(), &mut |x| {
         let t = format!("{x:?}");
         Ok(items.iter().position(|(i, n)| matches!(x, Ex::Var(v) if v == n) || format!("{i:?}") == t).map(Ex::Slot))
-    }).unwrap()
+    })
+    .unwrap()
 }
 fn from_columns(e: &Ex, items: &[(Ex, String)]) -> Ex {
-    map(e.clone(), &mut |x| Ok(items.iter().find(|(_, n)| matches!(x, Ex::Var(v) if v == n)).map(|i| i.0.clone()))).unwrap()
+    map(e.clone(), &mut |x| Ok(items.iter().find(|(_, n)| matches!(x, Ex::Var(v) if v == n)).map(|i| i.0.clone())))
+        .unwrap()
 }
 
 /// True if duplicates produced by a MATCH can't change what the next projection returns.
@@ -913,7 +1167,18 @@ fn dedups(next: &[Clause]) -> bool {
 }
 
 pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> Res<Plan> {
-    let mut c = C { cat, per_key, scope: vec![], width: 0, locals: vec![], descs: vec![], depth: 0, rows: 1.0, nest: vec![], next_nest: vec![] };
+    let mut c = C {
+        cat,
+        per_key,
+        scope: vec![],
+        width: 0,
+        locals: vec![],
+        descs: vec![],
+        depth: 0,
+        rows: 1.0,
+        nest: vec![],
+        next_nest: vec![],
+    };
     let (mut stages, mut ops, mut columns) = (vec![], vec![], vec![]);
     let mut clauses = clauses.to_vec();
     if let Some(Clause::Call { name, yields, .. }) = clauses.last_mut() {
@@ -961,13 +1226,17 @@ pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> R
                 continue;
             }
             Clause::Call { name, args, yields, filter } => {
-                let (_, outs) = PROCS.iter().find(|p| p.0 == name).ok_or_else(|| {
-                    format!("unknown procedure {name}. There are {}", PROCS.map(|p| p.0).join(", "))
-                })?;
+                let (_, outs) = PROCS
+                    .iter()
+                    .find(|p| p.0 == name)
+                    .ok_or_else(|| format!("unknown procedure {name}. There are {}", PROCS.map(|p| p.0).join(", ")))?;
                 let args = args.iter().map(|a| c.plain(a, "CALL")).collect::<Res<Vec<_>>>()?;
                 let mut o = vec![];
                 for (y, a) in yields {
-                    let i = outs.iter().position(|x| x == y).ok_or_else(|| format!("{name} doesn't yield {y}: it yields {}", outs.join(", ")))?;
+                    let i = outs
+                        .iter()
+                        .position(|x| x == y)
+                        .ok_or_else(|| format!("{name} doesn't yield {y}: it yields {}", outs.join(", ")))?;
                     if c.get(a).is_some() {
                         return Err(format!("`{a}` is already defined").into());
                     }
@@ -990,11 +1259,15 @@ pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> R
                 c.scope = names.iter().cloned().zip(0..).collect();
                 c.nest = std::mem::take(&mut c.next_nest);
                 c.width = names.len();
-                let filter = p.filter.as_ref().map(|f| {
-                    let f = c.plain(f, "WHERE")?;
-                    let d = c.text(&f);
-                    Ok::<_, crate::Error>(c.op("Filter", d, OpKind::Filter(f)))
-                }).transpose()?;
+                let filter = p
+                    .filter
+                    .as_ref()
+                    .map(|f| {
+                        let f = c.plain(f, "WHERE")?;
+                        let d = c.text(&f);
+                        Ok::<_, crate::Error>(c.op("Filter", d, OpKind::Filter(f)))
+                    })
+                    .transpose()?;
                 // subqueries in that filter need room of their own
                 let extra = c.width;
                 if matches!(cl, Clause::Return(_)) {
@@ -1006,7 +1279,20 @@ pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> R
             }
             Clause::Create(ps) => {
                 let m = ps.iter().map(|p| c.make(p)).collect::<Res<Vec<_>>>()?;
-                let d = ps.iter().map(|p| format!("{} nodes, {} relationships", p.nodes.iter().filter(|n| n.var.is_none() || !n.labels.is_empty() || n.props.is_some()).count(), p.rels.len())).collect::<Vec<_>>().join("; ");
+                let d = ps
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{} nodes, {} relationships",
+                            p.nodes
+                                .iter()
+                                .filter(|n| n.var.is_none() || !n.labels.is_empty() || n.props.is_some())
+                                .count(),
+                            p.rels.len()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
                 c.op("Create", d, OpKind::Create(m))
             }
             Clause::Merge(p, a, b) => {
@@ -1015,7 +1301,12 @@ pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> R
                 c.depth += 1;
                 let w = c.width;
                 let mut look = p.clone();
-                look.rels.iter_mut().for_each(|r| if r.types.len() == 1 && r.range.is_none() {} else { r.types.clear() });
+                look.rels.iter_mut().for_each(|r| {
+                    if r.types.len() == 1 && r.range.is_none() {
+                    } else {
+                        r.types.clear()
+                    }
+                });
                 let find = c.matching(&[look], None, false)?;
                 c.depth -= 1;
                 c.rows = rows;
@@ -1025,7 +1316,11 @@ pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> R
                 let make = c.make(p)?;
                 c.width = c.width.max(after.1);
                 let (on_create, on_match) = (c.sets(a)?, c.sets(b)?);
-                c.op("Merge", p.nodes.iter().flat_map(|n| n.labels.first().cloned()).collect::<Vec<_>>().join(", "), OpKind::Merge { find, make, on_create, on_match })
+                c.op(
+                    "Merge",
+                    p.nodes.iter().flat_map(|n| n.labels.first().cloned()).collect::<Vec<_>>().join(", "),
+                    OpKind::Merge { find, make, on_create, on_match },
+                )
             }
             Clause::Set(s) => {
                 let s = c.sets(s)?;

@@ -38,18 +38,37 @@ impl Value {
         }
     }
     pub fn as_str(&self) -> Option<&str> {
-        if let Str(s) = self { Some(s) } else { None }
+        if let Str(s) = self {
+            Some(s)
+        } else {
+            None
+        }
     }
     pub fn kind(&self) -> &'static str {
         match self {
-            Null => "null", Bool(_) => "boolean", Int(_) => "integer", Float(_) => "float", Str(_) => "string",
-            List(_) => "list", Map(_) => "map", Node(_) => "node", Edge(_) => "relationship", Path(_) => "path",
+            Null => "null",
+            Bool(_) => "boolean",
+            Int(_) => "integer",
+            Float(_) => "float",
+            Str(_) => "string",
+            List(_) => "list",
+            Map(_) => "map",
+            Node(_) => "node",
+            Edge(_) => "relationship",
+            Path(_) => "path",
         }
     }
     fn rank(&self) -> u8 {
         match self {
-            Map(_) => 0, Node(_) => 1, Edge(_) => 2, List(_) => 3, Path(_) => 4, Str(_) => 5, Bool(_) => 6,
-            Int(_) | Float(_) => 7, Null => 8,
+            Map(_) => 0,
+            Node(_) => 1,
+            Edge(_) => 2,
+            List(_) => 3,
+            Path(_) => 4,
+            Str(_) => 5,
+            Bool(_) => 6,
+            Int(_) | Float(_) => 7,
+            Null => 8,
         }
     }
     /// Total order for ORDER BY, grouping and DISTINCT. Nulls sort last.
@@ -101,7 +120,13 @@ impl Value {
         if let (List(a), List(b)) = (self, o) {
             // a missing value inside makes the answer unknown, unless something else already differs
             let same: Vec<_> = a.iter().zip(b.iter()).map(|(x, y)| x.equals(y)).collect();
-            return if a.len() != b.len() || same.contains(&Some(false)) { Some(false) } else if same.contains(&None) { None } else { Some(true) };
+            return if a.len() != b.len() || same.contains(&Some(false)) {
+                Some(false)
+            } else if same.contains(&None) {
+                None
+            } else {
+                Some(true)
+            };
         }
         Some(self.compare(o) == Some(Ordering::Equal))
     }
@@ -163,7 +188,13 @@ fn num_key(v: &Value, out: &mut Vec<u8>) {
         _ => unreachable!(),
     };
     let b = if f.is_nan() { u64::MAX } else { f.to_bits() };
-    let b = if !f.is_nan() && b >> 63 == 1 { !b } else if f.is_nan() { b } else { b | 1 << 63 };
+    let b = if !f.is_nan() && b >> 63 == 1 {
+        !b
+    } else if f.is_nan() {
+        b
+    } else {
+        b | 1 << 63
+    };
     out.extend(b.to_be_bytes());
     out.extend(((rest as u64) ^ (1 << 63)).to_be_bytes());
 }

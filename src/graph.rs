@@ -46,34 +46,53 @@ impl Cat {
         let Some(g) = kv.get(kv::META, b"cat")? else { return Ok(Cat::default()) };
         let j: J = serde_json::from_slice(g.value()).map_err(|e| Error::storage(format!("catalog: {e}")))?;
         let u = |k: &str| j[k].as_u64().unwrap_or(0);
-        let s = |k: &str| j[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let s = |k: &str| {
+            j[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+        };
         let n = |k: &str| j[k].as_array().map(|a| a.iter().filter_map(J::as_u64).collect()).unwrap_or_default();
         Ok(Cat {
-            version: u("version"), schema: u("schema"), next_node: u("next_node"), next_edge: u("next_edge"),
-            next_index: u("next_index") as u32, labels: s("labels"), types: s("types"), label_n: n("label_n"),
-            type_n: n("type_n"), nodes: u("nodes"), edges: u("edges"),
-            indexes: j["indexes"].as_array().into_iter().flatten().map(|i| Index {
-                id: i["id"].as_u64().unwrap_or(0) as u32,
-                label: i["label"].as_u64().unwrap_or(0) as u32,
-                prop: i["prop"].as_str().unwrap_or("").into(),
-                kind: match i["kind"].as_str() {
-                    Some("vector") => Kind::Vector { dim: i["dim"].as_u64().unwrap_or(0) as usize },
-                    Some("text") => Kind::Text,
-                    k => Kind::Range { unique: k == Some("unique") },
-                },
-                auto: i["auto"] == true,
-            }).collect(),
+            version: u("version"),
+            schema: u("schema"),
+            next_node: u("next_node"),
+            next_edge: u("next_edge"),
+            next_index: u("next_index") as u32,
+            labels: s("labels"),
+            types: s("types"),
+            label_n: n("label_n"),
+            type_n: n("type_n"),
+            nodes: u("nodes"),
+            edges: u("edges"),
+            indexes: j["indexes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|i| Index {
+                    id: i["id"].as_u64().unwrap_or(0) as u32,
+                    label: i["label"].as_u64().unwrap_or(0) as u32,
+                    prop: i["prop"].as_str().unwrap_or("").into(),
+                    kind: match i["kind"].as_str() {
+                        Some("vector") => Kind::Vector { dim: i["dim"].as_u64().unwrap_or(0) as usize },
+                        Some("text") => Kind::Text,
+                        k => Kind::Range { unique: k == Some("unique") },
+                    },
+                    auto: i["auto"] == true,
+                })
+                .collect(),
         })
     }
     pub fn save(&self, kv: &mut Kv) -> Res<()> {
-        let ix: Vec<J> = self.indexes.iter().map(|i| {
-            let (k, d) = match i.kind {
-                Kind::Vector { dim } => ("vector", dim),
-                Kind::Text => ("text", 0),
-                Kind::Range { unique } => (if unique { "unique" } else { "range" }, 0),
-            };
-            json!({"id": i.id, "label": i.label, "prop": i.prop, "kind": k, "dim": d, "auto": i.auto})
-        }).collect();
+        let ix: Vec<J> = self
+            .indexes
+            .iter()
+            .map(|i| {
+                let (k, d) = match i.kind {
+                    Kind::Vector { dim } => ("vector", dim),
+                    Kind::Text => ("text", 0),
+                    Kind::Range { unique } => (if unique { "unique" } else { "range" }, 0),
+                };
+                json!({"id": i.id, "label": i.label, "prop": i.prop, "kind": k, "dim": d, "auto": i.auto})
+            })
+            .collect();
         let j = json!({"version": self.version, "schema": self.schema, "next_node": self.next_node, "next_edge": self.next_edge,
             "next_index": self.next_index, "labels": self.labels, "types": self.types, "label_n": self.label_n,
             "type_n": self.type_n, "nodes": self.nodes, "edges": self.edges, "indexes": ix});
@@ -175,13 +194,25 @@ pub fn edge_prop(kv: &Kv, id: u64, key: &str) -> Res<Value> {
 pub fn edge(kv: &Kv, id: u64) -> Res<Option<Edge>> {
     Ok(kv.get(kv::EDGES, &id.to_be_bytes())?.map(|g| {
         let b = g.value();
-        Edge { src: be64(&b[..8]), dst: be64(&b[8..16]), typ: u32::from_be_bytes(b[16..20].try_into().unwrap()), props: dec_props(b, &mut 20) }
+        Edge {
+            src: be64(&b[..8]),
+            dst: be64(&b[8..16]),
+            typ: u32::from_be_bytes(b[16..20].try_into().unwrap()),
+            props: dec_props(b, &mut 20),
+        }
     }))
 }
 
 /// Visit a node's edges as (other end, edge, type). A self-loop is reported once for `Both`.
 /// `types` empty means every type. `to` restricts to one far node.
-pub fn neighbours(kv: &Kv, n: u64, dir: Dir, types: &[u32], to: Option<u64>, f: &mut dyn FnMut(u64, u64, u32) -> Res<bool>) -> Res<()> {
+pub fn neighbours(
+    kv: &Kv,
+    n: u64,
+    dir: Dir,
+    types: &[u32],
+    to: Option<u64>,
+    f: &mut dyn FnMut(u64, u64, u32) -> Res<bool>,
+) -> Res<()> {
     let mut go = true;
     for (t, d) in [(kv::OUT, Dir::Out), (kv::IN, Dir::In)] {
         if dir != Dir::Both && dir != d {
@@ -272,9 +303,13 @@ impl Writer<'_, '_> {
         }
         for i in 0..self.cat.indexes.len() {
             let ix = &self.cat.indexes[i];
-            let pick = |n: Option<&Node>| n.filter(|n| n.labels.contains(&ix.label)).and_then(|n| n.props.get(&ix.prop)).cloned();
+            let pick = |n: Option<&Node>| {
+                n.filter(|n| n.labels.contains(&ix.label)).and_then(|n| n.props.get(&ix.prop)).cloned()
+            };
             let (a, b) = (pick(old), pick(new));
-            if a.is_none() && b.is_none() || matches!((&a, &b), (Some(x), Some(y)) if x.kind() == y.kind() && x.equals(y) == Some(true)) {
+            if a.is_none() && b.is_none()
+                || matches!((&a, &b), (Some(x), Some(y)) if x.kind() == y.kind() && x.equals(y) == Some(true))
+            {
                 continue;
             }
             let ix = ix.clone();
@@ -319,7 +354,11 @@ impl Writer<'_, '_> {
             }
             Kind::Vector { dim } => {
                 let Some(x) = as_vec(v).filter(|x| x.len() == *dim) else {
-                    return Err(format!("{}.{} has a vector index: the value must be a list of {dim} numbers", self.cat.labels[ix.label as usize], ix.prop).into());
+                    return Err(format!(
+                        "{}.{} has a vector index: the value must be a list of {dim} numbers",
+                        self.cat.labels[ix.label as usize], ix.prop
+                    )
+                    .into());
                 };
                 let b: Vec<u8> = x.iter().flat_map(|f| f.to_le_bytes()).collect();
                 self.kv.put(kv::VEC, &k2(ix.id, id), &b)?;
@@ -417,7 +456,9 @@ impl Writer<'_, '_> {
     }
 
     pub fn update_edge(&mut self, id: u64, f: impl FnOnce(&mut Props)) -> Res<()> {
-        let Some(mut e) = edge(self.kv, id)? else { return Err("the relationship was deleted earlier in this query".into()) };
+        let Some(mut e) = edge(self.kv, id)? else {
+            return Err("the relationship was deleted earlier in this query".into());
+        };
         f(&mut e.props);
         e.props.retain(|_, v| !v.is_null());
         self.n.props_set += 1;
@@ -464,8 +505,15 @@ impl Writer<'_, '_> {
                     return Ok(());
                 }
                 // a unique index does all a plain one does, so it takes its place
-                (Kind::Range { unique: false }, Kind::Range { unique: true }) => drop(self.drop_index(label, prop, &kind)?),
-                (Kind::Range { unique: true }, _) => return Err(Error::new("conflict", format!("{label}.{prop} already has a unique index, which also does what a plain one does"))),
+                (Kind::Range { unique: false }, Kind::Range { unique: true }) => {
+                    self.drop_index(label, prop, &kind)?;
+                }
+                (Kind::Range { unique: true }, _) => {
+                    return Err(Error::new(
+                        "conflict",
+                        format!("{label}.{prop} already has a unique index, which also does what a plain one does"),
+                    ))
+                }
                 _ => return Err(Error::new("conflict", format!("{label}.{prop} already has this kind of index"))),
             }
         }
@@ -489,7 +537,9 @@ impl Writer<'_, '_> {
 
     pub fn drop_index(&mut self, label: &str, prop: &str, kind: &Kind) -> Res<u64> {
         let l = self.cat.label(label);
-        let (gone, keep): (Vec<_>, Vec<_>) = self.cat.indexes.drain(..).partition(|i| Some(i.label) == l && i.prop == prop && std::mem::discriminant(&i.kind) == std::mem::discriminant(kind));
+        let (gone, keep): (Vec<_>, Vec<_>) = self.cat.indexes.drain(..).partition(|i| {
+            Some(i.label) == l && i.prop == prop && std::mem::discriminant(&i.kind) == std::mem::discriminant(kind)
+        });
         self.cat.indexes = keep;
         self.cat.schema += 1;
         for i in &gone {
@@ -577,29 +627,68 @@ pub fn check(kv: &Kv, cat: &Cat) -> Res<Vec<String>> {
     let ne = want_out.len() as u64;
     same(kv::OUT, "outgoing edges", want_out, &[])?;
     same(kv::IN, "incoming edges", want_in, &[])?;
-    let labels: HashMap<_, _> = nodes.iter().flat_map(|(id, n)| n.labels.iter().map(|l| (k2(*l, *id).to_vec(), vec![]))).collect();
+    let labels: HashMap<_, _> =
+        nodes.iter().flat_map(|(id, n)| n.labels.iter().map(|l| (k2(*l, *id).to_vec(), vec![]))).collect();
     same(kv::LABEL, "labels", labels, &[])?;
     let mut off = vec![];
     for ix in &cat.indexes {
         let name = format!("index {}.{}", cat.labels[ix.label as usize], ix.prop);
-        let vals = nodes.iter().filter(|(_, n)| n.labels.contains(&ix.label)).filter_map(|(id, n)| n.props.get(&ix.prop).map(|v| (*id, v)));
+        let vals = nodes
+            .iter()
+            .filter(|(_, n)| n.labels.contains(&ix.label))
+            .filter_map(|(id, n)| n.props.get(&ix.prop).map(|v| (*id, v)));
         let p = ix.id.to_be_bytes();
         match ix.kind {
-            Kind::Range { .. } => same(kv::IDX, &name, vals.filter_map(|(id, v)| index_key(v).map(|k| ([&p[..], &k, &id.to_be_bytes()].concat(), vec![]))).collect(), &p)?,
+            Kind::Range { .. } => same(
+                kv::IDX,
+                &name,
+                vals.filter_map(|(id, v)| index_key(v).map(|k| ([&p[..], &k, &id.to_be_bytes()].concat(), vec![])))
+                    .collect(),
+                &p,
+            )?,
             Kind::Text => {
                 let docs: Vec<_> = vals.filter_map(|(id, v)| v.as_str().map(|s| (id, search::terms(s)))).collect();
-                same(kv::FTDOC, &name, docs.iter().map(|d| (k2(ix.id, d.0).to_vec(), d.1 .1.to_le_bytes().to_vec())).collect(), &p)?;
-                same(kv::FT, &name, docs.iter().flat_map(|(id, t)| t.0.iter().map(|(t, n)| (search::posting(ix.id, t, *id), n.to_le_bytes().to_vec()))).collect(), &p)?;
+                same(
+                    kv::FTDOC,
+                    &name,
+                    docs.iter().map(|d| (k2(ix.id, d.0).to_vec(), d.1 .1.to_le_bytes().to_vec())).collect(),
+                    &p,
+                )?;
+                same(
+                    kv::FT,
+                    &name,
+                    docs.iter()
+                        .flat_map(|(id, t)| {
+                            t.0.iter().map(|(t, n)| (search::posting(ix.id, t, *id), n.to_le_bytes().to_vec()))
+                        })
+                        .collect(),
+                    &p,
+                )?;
                 if search::totals(kv, ix.id)? != (docs.len() as u64, docs.iter().map(|d| d.1 .1 as u64).sum()) {
                     off.push(format!("{name}: stored totals disagree with the rows"));
                 }
             }
-            Kind::Vector { .. } => same(kv::VEC, &name, vals.map(|(id, v)| (k2(ix.id, id).to_vec(), as_vec(v).unwrap_or_default().iter().flat_map(|f| f.to_le_bytes()).collect())).collect(), &p)?,
+            Kind::Vector { .. } => same(
+                kv::VEC,
+                &name,
+                vals.map(|(id, v)| {
+                    (
+                        k2(ix.id, id).to_vec(),
+                        as_vec(v).unwrap_or_default().iter().flat_map(|f| f.to_le_bytes()).collect(),
+                    )
+                })
+                .collect(),
+                &p,
+            )?,
         }
     }
     bad.extend(off);
     let mut labels = vec![0u64; cat.labels.len()];
-    nodes.values().flat_map(|n| &n.labels).for_each(|l| if let Some(n) = labels.get_mut(*l as usize) { *n += 1 });
+    nodes.values().flat_map(|n| &n.labels).for_each(|l| {
+        if let Some(n) = labels.get_mut(*l as usize) {
+            *n += 1
+        }
+    });
     let types: Vec<u64> = (0..cat.types.len() as u32).map(|t| types.get(&t).copied().unwrap_or(0)).collect();
     if cat.nodes != nodes.len() as u64 || cat.edges != ne || types != cat.type_n || labels != cat.label_n {
         bad.push("stored counts disagree with the rows".into());

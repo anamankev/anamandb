@@ -5,6 +5,9 @@
   <artifactId>hopdb-client</artifactId>
   <version>0.2.0</version>
   <name>hopdb Java client</name>
+  <url>https://anamankev.github.io/anamandb/</url>
+  <licenses><license><name>MIT</name><url>https://github.com/anamankev/anamandb/blob/main/LICENSE</url></license></licenses>
+  <developers><developer><name>Kelvin Godwin Anaman</name></developer></developers>
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

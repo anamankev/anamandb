@@ -15,14 +15,19 @@ fn stem(w: &str) -> &str {
     }
     let vowel = |s: &str| s.contains(['a', 'e', 'i', 'o', 'u', 'y']);
     let mut r = w;
-    if let Some(x) = w.strip_suffix("ing").or(w.strip_suffix("ed")).filter(|x| x.len() >= 3 && vowel(x) && !w.ends_with("eed")) {
+    if let Some(x) =
+        w.strip_suffix("ing").or(w.strip_suffix("ed")).filter(|x| x.len() >= 3 && vowel(x) && !w.ends_with("eed"))
+    {
         r = x;
         // stopped, running, but not called or passed
         let b = r.as_bytes();
         if b[b.len() - 1] == b[b.len() - 2] && !r.ends_with(['l', 's', 'z']) {
             r = &r[..r.len() - 1];
         }
-    } else if let Some(x) = w.strip_suffix("es").filter(|r| r.ends_with(['x', 'z']) || r.ends_with("sh") || r.ends_with("ch") || r.ends_with("ss")) {
+    } else if let Some(x) = w
+        .strip_suffix("es")
+        .filter(|r| r.ends_with(['x', 'z']) || r.ends_with("sh") || r.ends_with("ch") || r.ends_with("ss"))
+    {
         r = x;
     } else if let Some(x) = w.strip_suffix('s').filter(|r| !r.ends_with(['s', 'u', 'i'])) {
         r = x;
@@ -75,7 +80,9 @@ pub fn text(kv: &Kv, ix: u32, q: &str, k: usize, tick: &dyn Fn() -> Res<()>) -> 
             let len = match lens.get(&n) {
                 Some(l) => *l,
                 None => {
-                    let l = kv.get(kv::FTDOC, &k2(ix, n))?.map_or(0, |g| u32::from_le_bytes(g.value().try_into().unwrap())) as f64;
+                    let l =
+                        kv.get(kv::FTDOC, &k2(ix, n))?.map_or(0, |g| u32::from_le_bytes(g.value().try_into().unwrap()))
+                            as f64;
                     lens.insert(n, l);
                     l
                 }
@@ -104,11 +111,19 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 fn unit(v: &[f32]) -> Vec<f32> {
     let n = dot(v, v).sqrt();
-    if n > 0.0 { v.iter().map(|x| x / n).collect() } else { v.to_vec() }
+    if n > 0.0 {
+        v.iter().map(|x| x / n).collect()
+    } else {
+        v.to_vec()
+    }
 }
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let n = (dot(a, a) * dot(b, b)).sqrt();
-    if n > 0.0 { dot(a, b) / n } else { 0.0 }
+    if n > 0.0 {
+        dot(a, b) / n
+    } else {
+        0.0
+    }
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -158,6 +173,9 @@ impl Hnsw {
     pub fn len(&self) -> usize {
         self.at.len()
     }
+    pub fn is_empty(&self) -> bool {
+        self.at.is_empty()
+    }
     fn v(&self, i: u32) -> &[f32] {
         &self.data[i as usize * self.dim..(i as usize + 1) * self.dim]
     }
@@ -171,7 +189,8 @@ impl Hnsw {
         let empty = |n: u32| live && self.ids[n as usize].is_empty();
         let mut best: BinaryHeap<Reverse<Near>> = from.iter().filter(|n| !empty(n.1)).map(|n| Reverse(*n)).collect();
         while let Some(c) = todo.pop() {
-            let worst = |b: &BinaryHeap<Reverse<Near>>| if b.len() < ef { f32::NEG_INFINITY } else { b.peek().unwrap().0 .0 };
+            let worst =
+                |b: &BinaryHeap<Reverse<Near>>| if b.len() < ef { f32::NEG_INFINITY } else { b.peek().unwrap().0 .0 };
             if c.0 < worst(&best) {
                 break;
             }
@@ -264,7 +283,8 @@ impl Hnsw {
             for &n in &ns {
                 self.links[n as usize][l].push(me);
                 if self.links[n as usize][l].len() > cap {
-                    let mut c: Vec<Near> = self.links[n as usize][l].iter().map(|x| Near(dot(self.v(n), self.v(*x)), *x)).collect();
+                    let mut c: Vec<Near> =
+                        self.links[n as usize][l].iter().map(|x| Near(dot(self.v(n), self.v(*x)), *x)).collect();
                     c.sort_by(|a, b| b.cmp(a));
                     let mut keep = self.choose(&c, cap);
                     if l == 0 {
@@ -340,7 +360,14 @@ pub fn floats(b: &[u8]) -> Vec<f32> {
 /// Nearest nodes by cosine similarity, with a note on how they were found. Candidates from the
 /// graph are re-scored from this snapshot's own rows, so a search never shows another transaction's data.
 #[allow(clippy::type_complexity)]
-pub fn vector(kv: &Kv, vecs: &Vecs, ix: u32, q: &[f32], k: usize, tick: &dyn Fn() -> Res<()>) -> Res<(Vec<(u64, f64)>, String)> {
+pub fn vector(
+    kv: &Kv,
+    vecs: &Vecs,
+    ix: u32,
+    q: &[f32],
+    k: usize,
+    tick: &dyn Fn() -> Res<()>,
+) -> Res<(Vec<(u64, f64)>, String)> {
     let g = vecs.read().unwrap().get(&ix).cloned();
     let mut found = None;
     if let Some(g) = g.filter(|_| !kv.writable()) {
@@ -398,7 +425,8 @@ mod tests {
         let (mut hit, mut all) = (0, 0);
         for _ in 0..100 {
             let q: Vec<f32> = (0..dim).map(|_| r()).collect();
-            let mut want: Vec<_> = (0..5000u64).filter(|i| i % 5 != 0).map(|i| (cosine(&q, &vs[i as usize]), i)).collect();
+            let mut want: Vec<_> =
+                (0..5000u64).filter(|i| i % 5 != 0).map(|i| (cosine(&q, &vs[i as usize]), i)).collect();
             want.sort_by(|a, b| b.0.total_cmp(&a.0));
             let got = h.search(&q, 10, 120);
             assert!(got.iter().all(|i| i % 5 != 0), "returned a deleted vector");
@@ -410,7 +438,17 @@ mod tests {
 
     #[test]
     fn stems() {
-        for g in ["crash crashes crashed crashing", "database databases", "box boxes", "node nodes", "cache caches cached caching", "store stores stored storing", "stop stopped stopping", "call called calls", "speed speeds"] {
+        for g in [
+            "crash crashes crashed crashing",
+            "database databases",
+            "box boxes",
+            "node nodes",
+            "cache caches cached caching",
+            "store stores stored storing",
+            "stop stopped stopping",
+            "call called calls",
+            "speed speeds",
+        ] {
             let v: Vec<_> = g.split(' ').map(stem).collect();
             assert!(v.iter().all(|s| *s == v[0]), "{v:?}");
         }

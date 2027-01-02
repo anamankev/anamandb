@@ -5,6 +5,19 @@ edition = "2021"
 license = "MIT"
 description = "A database that speeds itself up: records, relationships, text and vectors in one file, with a real trace for every query."
 
+repository = "https://github.com/anamankev/anamandb"
+homepage = "https://anamankev.github.io/anamandb/"
+authors = ["Kelvin Godwin Anaman"]
+keywords = ["database", "cypher", "embedded", "vector", "search"]
+categories = ["database-implementations"]
+
+[lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+large_enum_variant = "allow" # one of these exists per query
+manual_is_multiple_of = "allow"
+chunks_exact_to_as_chunks = "allow"
+
 [dependencies]
 redb = "5.0.1"
 serde_json = "1"

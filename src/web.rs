@@ -30,7 +30,9 @@ fn answer(r: &J) -> J {
     }
     DB.with_borrow_mut(|db| {
         if r["op"] == "open" || db.is_none() {
-            let raw = redb::Database::builder().set_cache_size(32 << 20).create_with_backend(redb::backends::InMemoryBackend::new());
+            let raw = redb::Database::builder()
+                .set_cache_size(32 << 20)
+                .create_with_backend(redb::backends::InMemoryBackend::new());
             let made = raw.map_err(crate::Error::from).and_then(Db::with).and_then(|d| demo::load(&d).map(|_| d));
             match made {
                 Ok(d) => *db = Some(d),
@@ -38,9 +40,16 @@ fn answer(r: &J) -> J {
             }
         }
         let db = db.as_ref().unwrap();
-        let opts = crate::Opts { timeout: std::time::Duration::from_secs(5), max_rows: 20_000, quiet: r["quiet"] == true, ..Default::default() };
+        let opts = crate::Opts {
+            timeout: std::time::Duration::from_secs(5),
+            max_rows: 20_000,
+            quiet: r["quiet"] == true,
+            ..Default::default()
+        };
         let done = match r["op"].as_str() {
-            Some("query") => crate::db::params(&r["params"]).and_then(|p| db.run(r["query"].as_str().unwrap_or(""), p, &opts)).map(|x| x.json(true)),
+            Some("query") => crate::db::params(&r["params"])
+                .and_then(|p| db.run(r["query"].as_str().unwrap_or(""), p, &opts))
+                .map(|x| x.json(true)),
             Some("tune") => db.tune(&opts).map(|c| json!({"changes": c})),
             _ => db.schema(),
         };

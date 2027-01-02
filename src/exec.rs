@@ -54,8 +54,14 @@ pub struct Stats {
 impl Stats {
     pub fn new(n: usize, kv: &Kv) -> Self {
         Stats {
-            ops: (0..n).map(|_| OpStat::default()).collect(), cur: Cell::new(0), mark: Cell::new(Instant::now()), last: Cell::new((kv.reads.gets.get(), kv.reads.seeks.get(), kv.reads.rows.get())),
-            walk: RefCell::new(vec![]), walked: Cell::new(0), held: Held(Cell::new(0)), spun: Cell::new(0),
+            ops: (0..n).map(|_| OpStat::default()).collect(),
+            cur: Cell::new(0),
+            mark: Cell::new(Instant::now()),
+            last: Cell::new((kv.reads.gets.get(), kv.reads.seeks.get(), kv.reads.rows.get())),
+            walk: RefCell::new(vec![]),
+            walked: Cell::new(0),
+            held: Held(Cell::new(0)),
+            spun: Cell::new(0),
         }
     }
     /// Charge time and reads since the last switch to the running operator, then change operator.
@@ -195,24 +201,42 @@ impl<'a, 't> Ctx<'a, 't> {
     fn spin(&self, n: usize) -> Res<()> {
         let n = self.st.spun.get() + n;
         self.st.spun.set(if n < 1024 { n } else { 0 });
-        if n < 1024 { Ok(()) } else { self.tick() }
+        if n < 1024 {
+            Ok(())
+        } else {
+            self.tick()
+        }
     }
     /// Charge for a new string or list before making it. Small ones are left to whoever keeps them.
     fn room(&self, bytes: usize, items: usize) -> Res<()> {
         if bytes > 64 << 20 {
             return Err(Error::new("too_large", "the query makes a string over 64 MiB".into()));
         }
-        if bytes >= 65536 || items >= 1024 { self.hold(bytes / 16 + items) } else { Ok(()) }
+        if bytes >= 65536 || items >= 1024 {
+            self.hold(bytes / 16 + items)
+        } else {
+            Ok(())
+        }
     }
     pub fn hold(&self, n: usize) -> Res<()> {
         let held = &self.st.held.0;
         held.set(held.get() + n);
         // small queries carry on, whatever the big ones are doing
         if ALL_HELD.fetch_add(n, At::Relaxed) + n > MOST_HELD && held.get() > 500_000 {
-            return Err(Error::new("too_large", "the running queries hold too much in memory together: try again, add a LIMIT or aggregate earlier".into()));
+            return Err(Error::new(
+                "too_large",
+                "the running queries hold too much in memory together: try again, add a LIMIT or aggregate earlier"
+                    .into(),
+            ));
         }
         if held.get() > self.lim.held {
-            return Err(Error::new("too_large", format!("the query needs to hold more than {} values in memory: add a LIMIT or aggregate earlier", self.lim.held)));
+            return Err(Error::new(
+                "too_large",
+                format!(
+                    "the query needs to hold more than {} values in memory: add a LIMIT or aggregate earlier",
+                    self.lim.held
+                ),
+            ));
         }
         Ok(())
     }
@@ -254,11 +278,14 @@ impl<'a, 't> Ctx<'a, 't> {
                 vals.retain(|v| !v.is_null());
                 vals.sort_by(Value::order);
                 vals.dedup_by(|a, b| a.order(b) == Ordering::Equal);
-                Ok(vals.iter().map(|v| {
-                    let k = [&index.to_be_bytes()[..], &index_key(v)?].concat();
-                    let end = kv::after(&k);
-                    Some((k, end))
-                }).collect())
+                Ok(vals
+                    .iter()
+                    .map(|v| {
+                        let k = [&index.to_be_bytes()[..], &index_key(v)?].concat();
+                        let end = kv::after(&k);
+                        Some((k, end))
+                    })
+                    .collect())
             }
             OpKind::IndexRange { index, lo, hi, prefix, .. } => {
                 let id = index.to_be_bytes();
@@ -372,7 +399,10 @@ impl<'a, 't> Ctx<'a, 't> {
                         v => v,
                     };
                     if let Value::Int(n) = n {
-                        if n >= 0 && self.kv.has(kv::NODES, &(n as u64).to_be_bytes())? && !o.row(b.row(i), |x| x[*slot] = Value::Node(n as u64))? {
+                        if n >= 0
+                            && self.kv.has(kv::NODES, &(n as u64).to_be_bytes())?
+                            && !o.row(b.row(i), |x| x[*slot] = Value::Node(n as u64))?
+                        {
                             return Ok(false);
                         }
                     }
@@ -501,7 +531,9 @@ impl<'a, 't> Ctx<'a, 't> {
                     let (Value::Node(s), Value::Node(t)) = (&r[*from], &r[*to]) else { continue };
                     let want = props.as_ref().map(|p| self.eval(p, r)).transpose()?;
                     if let Some(es) = self.shortest(op.id, st, *s, *t, *dir, types, *max, &want)? {
-                        if es.len() >= *min as usize && !o.row(r, |x| x[*rel] = Value::list(es.into_iter().map(Value::Edge).collect()))? {
+                        if es.len() >= *min as usize
+                            && !o.row(r, |x| x[*rel] = Value::list(es.into_iter().map(Value::Edge).collect()))?
+                        {
                             return Ok(false);
                         }
                     }
@@ -610,7 +642,17 @@ impl<'a, 't> Ctx<'a, 't> {
 
     /// Every trail (no edge twice) of `min..=max` steps. The stack is on the heap, so depth is safe.
     #[allow(clippy::too_many_arguments)]
-    fn trails(&self, op: usize, start: u64, dir: Dir, types: &[u32], min: u32, max: u32, want: &Option<Value>, emit: &mut dyn FnMut(u64, &[u64]) -> Res<bool>) -> Res<bool> {
+    fn trails(
+        &self,
+        op: usize,
+        start: u64,
+        dir: Dir,
+        types: &[u32],
+        min: u32,
+        max: u32,
+        want: &Option<Value>,
+        emit: &mut dyn FnMut(u64, &[u64]) -> Res<bool>,
+    ) -> Res<bool> {
         if min == 0 && !emit(start, &[])? {
             return Ok(false);
         }
@@ -648,7 +690,17 @@ impl<'a, 't> Ctx<'a, 't> {
 
     /// Each node some trail of 1..=max steps reaches, once: breadth first instead of path by path.
     #[allow(clippy::too_many_arguments)]
-    fn reach(&self, op: usize, st: &OpStat, start: u64, dir: Dir, types: &[u32], max: u32, want: &Option<Value>, emit: &mut dyn FnMut(u64, &[u64]) -> Res<bool>) -> Res<bool> {
+    fn reach(
+        &self,
+        op: usize,
+        st: &OpStat,
+        start: u64,
+        dir: Dir,
+        types: &[u32],
+        max: u32,
+        want: &Option<Value>,
+        emit: &mut dyn FnMut(u64, &[u64]) -> Res<bool>,
+    ) -> Res<bool> {
         // node -> (depth, first edge of the branch that found it)
         let mut seen: HashMap<u64, (u32, u64), FxB> = HashMap::default();
         seen.insert(start, (0, u64::MAX));
@@ -722,7 +774,17 @@ impl<'a, 't> Ctx<'a, 't> {
 
     /// Bidirectional breadth-first search, always growing the smaller side.
     #[allow(clippy::too_many_arguments)]
-    fn shortest(&self, op: usize, st: &OpStat, s: u64, t: u64, dir: Dir, types: &[u32], max: u32, want: &Option<Value>) -> Res<Option<Vec<u64>>> {
+    fn shortest(
+        &self,
+        op: usize,
+        st: &OpStat,
+        s: u64,
+        t: u64,
+        dir: Dir,
+        types: &[u32],
+        max: u32,
+        want: &Option<Value>,
+    ) -> Res<Option<Vec<u64>>> {
         if s == t {
             return Ok(Some(vec![]));
         }
@@ -759,7 +821,12 @@ impl<'a, 't> Ctx<'a, 't> {
                     }
                 }
             }
-            st.levels.borrow_mut().push(Level { depth: depth[0] + depth[1], frontier: front[k].len() as u64, edges, nanos: clock.elapsed().as_nanos() as u64 });
+            st.levels.borrow_mut().push(Level {
+                depth: depth[0] + depth[1],
+                frontier: front[k].len() as u64,
+                edges,
+                nanos: clock.elapsed().as_nanos() as u64,
+            });
             if let Some((_, m)) = meet {
                 let half = |k: usize| {
                     let (mut at, mut v) = (m, vec![]);
@@ -788,7 +855,9 @@ impl<'a, 't> Ctx<'a, 't> {
         for s in rels {
             let list = match &r[*s] {
                 Value::Edge(e) => vec![*e],
-                Value::List(l) => l.iter().filter_map(|e| if let Value::Edge(e) = e { Some(*e) } else { None }).collect(),
+                Value::List(l) => {
+                    l.iter().filter_map(|e| if let Value::Edge(e) = e { Some(*e) } else { None }).collect()
+                }
                 _ => return Ok(Value::Null),
             };
             for e in list {
@@ -806,34 +875,62 @@ impl<'a, 't> Ctx<'a, 't> {
     fn call(&self, name: &str, a: &[Value], st: &OpStat) -> Res<Vec<Vec<Value>>> {
         let text = |i: usize| a.get(i).and_then(Value::as_str);
         let opts = |i: usize| if let Some(Value::Map(m)) = a.get(i) { m.clone() } else { Default::default() };
-        let int = |v: Option<&Value>, d: i64| match v { None | Some(Value::Null) => Ok(d), Some(Value::Int(i)) if (1..=10_000).contains(i) => Ok(*i), _ => Err(Error::from("k must be an integer from 1 to 10000")) };
+        let int = |v: Option<&Value>, d: i64| match v {
+            None | Some(Value::Null) => Ok(d),
+            Some(Value::Int(i)) if (1..=10_000).contains(i) => Ok(*i),
+            _ => Err(Error::from("k must be an integer from 1 to 10000")),
+        };
         let index = |label: &str, prop: Option<&str>, f: fn(&Kind) -> bool, how: &str| {
             let l = self.cat.label(label);
-            self.cat.indexes.iter().find(|i| Some(i.label) == l && prop.is_none_or(|p| p == i.prop) && f(&i.kind))
-                .ok_or_else(|| Error::from(format!("no {how} index on {label}{}. Create one with: CREATE {} INDEX FOR (n:{label}) ON (n.{}){}", prop.map_or(String::new(), |p| format!(".{p}")), how.to_uppercase(), prop.unwrap_or("..."), if how == "vector" { " DIM 384" } else { "" })))
+            self.cat
+                .indexes
+                .iter()
+                .find(|i| Some(i.label) == l && prop.is_none_or(|p| p == i.prop) && f(&i.kind))
+                .ok_or_else(|| {
+                    Error::from(format!(
+                        "no {how} index on {label}{}. Create one with: CREATE {} INDEX FOR (n:{label}) ON (n.{}){}",
+                        prop.map_or(String::new(), |p| format!(".{p}")),
+                        how.to_uppercase(),
+                        prop.unwrap_or("..."),
+                        if how == "vector" { " DIM 384" } else { "" }
+                    ))
+                })
         };
         let is_vec: fn(&Kind) -> bool = |k| matches!(k, Kind::Vector { .. });
         let is_text: fn(&Kind) -> bool = |k| matches!(k, Kind::Text);
         let vector = |ix: &graph::Index, v: &Value, k: usize| -> Res<Vec<(u64, f64)>> {
             let Kind::Vector { dim } = ix.kind else { unreachable!() };
-            let q = graph::as_vec(v).filter(|q| q.len() == dim).ok_or_else(|| Error::from(format!("the query vector must be a list of {dim} numbers")))?;
+            let q = graph::as_vec(v)
+                .filter(|q| q.len() == dim)
+                .ok_or_else(|| Error::from(format!("the query vector must be a list of {dim} numbers")))?;
             let (hits, how) = search::vector(self.kv, self.vecs, ix.id, &q, k, &|| self.tick())?;
             st.note.replace(how);
             Ok(hits)
         };
         Ok(match name {
             "vector.search" => {
-                let (Some(l), Some(p), Some(v)) = (text(0), text(1), a.get(2)) else { return Err("usage: vector.search('Label', 'property', $vector, k)".into()) };
-                vector(index(l, Some(p), is_vec, "vector")?, v, int(a.get(3), 10)? as usize)?.into_iter().map(|(n, s)| vec![Value::Node(n), Value::Float(s)]).collect()
+                let (Some(l), Some(p), Some(v)) = (text(0), text(1), a.get(2)) else {
+                    return Err("usage: vector.search('Label', 'property', $vector, k)".into());
+                };
+                vector(index(l, Some(p), is_vec, "vector")?, v, int(a.get(3), 10)? as usize)?
+                    .into_iter()
+                    .map(|(n, s)| vec![Value::Node(n), Value::Float(s)])
+                    .collect()
             }
             "text.search" => {
-                let (Some(l), Some(p), Some(q)) = (text(0), text(1), text(2)) else { return Err("usage: text.search('Label', 'property', 'words', k)".into()) };
+                let (Some(l), Some(p), Some(q)) = (text(0), text(1), text(2)) else {
+                    return Err("usage: text.search('Label', 'property', 'words', k)".into());
+                };
                 let ix = index(l, Some(p), is_text, "text")?;
-                search::text(self.kv, ix.id, q, int(a.get(3), 10)? as usize, &|| self.tick())?.into_iter().map(|(n, s)| vec![Value::Node(n), Value::Float(s)]).collect()
+                search::text(self.kv, ix.id, q, int(a.get(3), 10)? as usize, &|| self.tick())?
+                    .into_iter()
+                    .map(|(n, s)| vec![Value::Node(n), Value::Float(s)])
+                    .collect()
             }
             "hybrid.search" => {
                 let o = opts(1);
-                let (Some(l), Some(q), Some(v)) = (text(0), o.get("text").and_then(Value::as_str), o.get("vector")) else {
+                let (Some(l), Some(q), Some(v)) = (text(0), o.get("text").and_then(Value::as_str), o.get("vector"))
+                else {
                     return Err("usage: hybrid.search('Label', {text: 'words', vector: $vector, k: 10})".into());
                 };
                 let k = int(o.get("k"), 10)? as usize;
@@ -866,13 +963,28 @@ impl<'a, 't> Ctx<'a, 't> {
                 st.note.replace(format!("{} nodes, {} edges in memory", g.ids.len(), g.dst.len()));
                 if name == "algo.pagerank" {
                     let damping = o.get("damping").and_then(Value::num).unwrap_or(0.85);
-                    algo::pagerank(self, &g, damping, int(o.get("iterations"), 30)?)?.into_iter().map(|(n, s)| vec![Value::Node(n), Value::Float(s)]).collect()
+                    algo::pagerank(self, &g, damping, int(o.get("iterations"), 30)?)?
+                        .into_iter()
+                        .map(|(n, s)| vec![Value::Node(n), Value::Float(s)])
+                        .collect()
                 } else {
                     algo::components(&g).into_iter().map(|(n, c)| vec![Value::Node(n), Value::Int(c as i64)]).collect()
                 }
             }
-            "db.labels" => self.cat.labels.iter().zip(&self.cat.label_n).map(|(l, n)| vec![Value::str(l), Value::Int(*n as i64)]).collect(),
-            "db.types" => self.cat.types.iter().zip(&self.cat.type_n).map(|(l, n)| vec![Value::str(l), Value::Int(*n as i64)]).collect(),
+            "db.labels" => self
+                .cat
+                .labels
+                .iter()
+                .zip(&self.cat.label_n)
+                .map(|(l, n)| vec![Value::str(l), Value::Int(*n as i64)])
+                .collect(),
+            "db.types" => self
+                .cat
+                .types
+                .iter()
+                .zip(&self.cat.type_n)
+                .map(|(l, n)| vec![Value::str(l), Value::Int(*n as i64)])
+                .collect(),
             _ => return Err("internal: unknown procedure".into()),
         })
     }
@@ -925,7 +1037,11 @@ impl<'a, 't> Ctx<'a, 't> {
             Ex::Param(p) => self.params.get(p).cloned().ok_or_else(|| format!("missing parameter ${p}"))?,
             Ex::Prop(a, p) => {
                 // avoid cloning the holder for the common n.prop
-                if let Ex::Slot(i) = **a { self.prop(&r[i], p)? } else { self.prop(&self.ev(a, r, l, aggs)?, p)? }
+                if let Ex::Slot(i) = **a {
+                    self.prop(&r[i], p)?
+                } else {
+                    self.prop(&self.ev(a, r, l, aggs)?, p)?
+                }
             }
             Ex::Not(a) => b3(tri(self.ev(a, r, l, aggs)?)?.map(|b| !b)),
             Ex::Neg(a) => match self.ev(a, r, l, aggs)? {
@@ -955,14 +1071,18 @@ impl<'a, 't> Ctx<'a, 't> {
                 let (a, b) = (self.ev(a, r, l, aggs)?, self.ev(b, r, l, aggs)?);
                 match (o, &a, &b) {
                     (Bin::Add, Value::Str(x), y) => self.room(x.len() + y.as_str().map_or(0, str::len), 0)?,
-                    (Bin::Add, Value::List(x), y) => self.room(0, x.len() + if let Value::List(y) = y { y.len() } else { 1 })?,
+                    (Bin::Add, Value::List(x), y) => {
+                        self.room(0, x.len() + if let Value::List(y) = y { y.len() } else { 1 })?
+                    }
                     (Bin::In, _, Value::List(x)) => self.spin(x.len() / 8)?,
                     _ => {}
                 }
                 binary(*o, a, b)?
             }
             Ex::List(v) => Value::list(v.iter().map(|x| self.ev(x, r, l, aggs)).collect::<Res<_>>()?),
-            Ex::Map(v) => Value::Map(Arc::new(v.iter().map(|(k, x)| Ok((k.clone(), self.ev(x, r, l, aggs)?))).collect::<Res<_>>()?)),
+            Ex::Map(v) => Value::Map(Arc::new(
+                v.iter().map(|(k, x)| Ok((k.clone(), self.ev(x, r, l, aggs)?))).collect::<Res<_>>()?,
+            )),
             Ex::Index(a, i) => match (self.ev(a, r, l, aggs)?, self.ev(i, r, l, aggs)?) {
                 (Value::List(v), Value::Int(i)) => at(&v, i),
                 (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -988,7 +1108,10 @@ impl<'a, 't> Ctx<'a, 't> {
                 let s = s.as_ref().map(|s| self.ev(s, r, l, aggs)).transpose()?;
                 for (c, v) in w {
                     let c = self.ev(c, r, l, aggs)?;
-                    if match &s { Some(s) => s.equals(&c) == Some(true), None => tri(c)? == Some(true) } {
+                    if match &s {
+                        Some(s) => s.equals(&c) == Some(true),
+                        None => tri(c)? == Some(true),
+                    } {
                         return self.ev(v, r, l, aggs);
                     }
                 }
@@ -1011,7 +1134,11 @@ impl<'a, 't> Ctx<'a, 't> {
                     l.pop();
                 }
                 // inner lists pile up inside outer ones
-                if l.is_empty() { self.room(0, out.len())? } else { self.hold(out.len())? }
+                if l.is_empty() {
+                    self.room(0, out.len())?
+                } else {
+                    self.hold(out.len())?
+                }
                 Value::list(out)
             }
             Ex::Quant(q, _, a, c) => {
@@ -1032,10 +1159,42 @@ impl<'a, 't> Ctx<'a, 't> {
                     l.pop();
                 }
                 b3(match q.as_str() {
-                    "any" => if t > 0 { Some(true) } else if u > 0 { None } else { Some(false) },
-                    "none" => if t > 0 { Some(false) } else if u > 0 { None } else { Some(true) },
-                    "all" => if t + u < v.len() { Some(false) } else if u > 0 { None } else { Some(true) },
-                    _ => if t > 1 { Some(false) } else if u > 0 { None } else { Some(t == 1) },
+                    "any" => {
+                        if t > 0 {
+                            Some(true)
+                        } else if u > 0 {
+                            None
+                        } else {
+                            Some(false)
+                        }
+                    }
+                    "none" => {
+                        if t > 0 {
+                            Some(false)
+                        } else if u > 0 {
+                            None
+                        } else {
+                            Some(true)
+                        }
+                    }
+                    "all" => {
+                        if t + u < v.len() {
+                            Some(false)
+                        } else if u > 0 {
+                            None
+                        } else {
+                            Some(true)
+                        }
+                    }
+                    _ => {
+                        if t > 1 {
+                            Some(false)
+                        } else if u > 0 {
+                            None
+                        } else {
+                            Some(t == 1)
+                        }
+                    }
                 })
             }
             Ex::LabelIds(a, ids) => match self.ev(a, r, l, aggs)? {
@@ -1076,7 +1235,9 @@ impl<'a, 't> Ctx<'a, 't> {
                 let a = a.iter().map(|x| self.ev(x, r, l, aggs)).collect::<Res<Vec<_>>>()?;
                 self.func(n, a)?
             }
-            Ex::Var(_) | Ex::CountStar | Ex::Labels(..) | Ex::Exists(..) => return Err("internal: unresolved expression".into()),
+            Ex::Var(_) | Ex::CountStar | Ex::Labels(..) | Ex::Exists(..) => {
+                return Err("internal: unresolved expression".into())
+            }
         })
     }
 
@@ -1093,16 +1254,34 @@ impl<'a, 't> Ctx<'a, 't> {
             return Ok(Null);
         }
         let s = |i: usize| a[i].as_str().ok_or_else(|| Error::from(format!("{n}() needs a string")));
-        let f = |g: fn(f64) -> f64| a[0].num().map(|x| Float(g(x))).ok_or_else(|| Error::from(format!("{n}() needs a number")));
-        let int = |i: usize| if let Int(x) = a[i] { Ok(x) } else { Err(Error::from(format!("{n}() needs an integer"))) };
+        let f = |g: fn(f64) -> f64| {
+            a[0].num().map(|x| Float(g(x))).ok_or_else(|| Error::from(format!("{n}() needs a number")))
+        };
+        let int =
+            |i: usize| if let Int(x) = a[i] { Ok(x) } else { Err(Error::from(format!("{n}() needs an integer"))) };
         Ok(match n {
-            "id" => match a[0] { Node(i) | Edge(i) => Int(i as i64), _ => return bad() },
-            "labels" => match a[0] {
-                Node(i) => Value::list(graph::node(self.kv, i)?.map_or(vec![], |x| x.labels.iter().map(|l| Value::str(&self.cat.labels[*l as usize])).collect())),
+            "id" => match a[0] {
+                Node(i) | Edge(i) => Int(i as i64),
                 _ => return bad(),
             },
-            "type" => match a[0] { Edge(i) => graph::edge_ends(self.kv, i)?.map_or(Null, |e| Value::str(&self.cat.types[e.2 as usize])), _ => return bad() },
-            "startnode" | "endnode" => match a[0] { Edge(i) => graph::edge_ends(self.kv, i)?.map_or(Null, |e| Node(if n == "startnode" { e.0 } else { e.1 })), _ => return bad() },
+            "labels" => {
+                match a[0] {
+                    Node(i) => Value::list(graph::node(self.kv, i)?.map_or(vec![], |x| {
+                        x.labels.iter().map(|l| Value::str(&self.cat.labels[*l as usize])).collect()
+                    })),
+                    _ => return bad(),
+                }
+            }
+            "type" => match a[0] {
+                Edge(i) => graph::edge_ends(self.kv, i)?.map_or(Null, |e| Value::str(&self.cat.types[e.2 as usize])),
+                _ => return bad(),
+            },
+            "startnode" | "endnode" => match a[0] {
+                Edge(i) => {
+                    graph::edge_ends(self.kv, i)?.map_or(Null, |e| Node(if n == "startnode" { e.0 } else { e.1 }))
+                }
+                _ => return bad(),
+            },
             "properties" | "keys" => {
                 let m = match &a[0] {
                     Node(i) => Arc::new(graph::node(self.kv, *i)?.map(|x| x.props).unwrap_or_default()),
@@ -1110,23 +1289,55 @@ impl<'a, 't> Ctx<'a, 't> {
                     Map(m) => m.clone(),
                     _ => return bad(),
                 };
-                if n == "keys" { Value::list(m.keys().map(|k| Value::str(k)).collect()) } else { Map(m) }
+                if n == "keys" {
+                    Value::list(m.keys().map(|k| Value::str(k)).collect())
+                } else {
+                    Map(m)
+                }
             }
             "degree" => match a[0] {
                 Node(i) => {
                     let mut c = 0;
-                    graph::neighbours(self.kv, i, Dir::Both, &[], None, &mut |_, _, _| { c += 1; Ok(true) })?;
+                    graph::neighbours(self.kv, i, Dir::Both, &[], None, &mut |_, _, _| {
+                        c += 1;
+                        Ok(true)
+                    })?;
                     Int(c)
                 }
                 _ => return bad(),
             },
-            "size" | "length" => Int(match &a[0] { List(l) => l.len(), Str(s) => s.chars().count(), Path(p) => p.1.len(), Map(m) => m.len(), _ => return bad() } as i64),
-            "nodes" => match &a[0] { Path(p) => Value::list(p.0.iter().map(|x| Node(*x)).collect()), _ => return bad() },
-            "relationships" => match &a[0] { Path(p) => Value::list(p.1.iter().map(|x| Edge(*x)).collect()), _ => return bad() },
-            "head" => match &a[0] { List(l) => at(l, 0), _ => return bad() },
-            "last" => match &a[0] { List(l) => at(l, -1), _ => return bad() },
-            "tail" => match &a[0] { List(l) => Value::list(l.iter().skip(1).cloned().collect()), _ => return bad() },
-            "reverse" => match &a[0] { List(l) => Value::list(l.iter().rev().cloned().collect()), Str(s) => Value::str(&s.chars().rev().collect::<String>()), _ => return bad() },
+            "size" | "length" => Int(match &a[0] {
+                List(l) => l.len(),
+                Str(s) => s.chars().count(),
+                Path(p) => p.1.len(),
+                Map(m) => m.len(),
+                _ => return bad(),
+            } as i64),
+            "nodes" => match &a[0] {
+                Path(p) => Value::list(p.0.iter().map(|x| Node(*x)).collect()),
+                _ => return bad(),
+            },
+            "relationships" => match &a[0] {
+                Path(p) => Value::list(p.1.iter().map(|x| Edge(*x)).collect()),
+                _ => return bad(),
+            },
+            "head" => match &a[0] {
+                List(l) => at(l, 0),
+                _ => return bad(),
+            },
+            "last" => match &a[0] {
+                List(l) => at(l, -1),
+                _ => return bad(),
+            },
+            "tail" => match &a[0] {
+                List(l) => Value::list(l.iter().skip(1).cloned().collect()),
+                _ => return bad(),
+            },
+            "reverse" => match &a[0] {
+                List(l) => Value::list(l.iter().rev().cloned().collect()),
+                Str(s) => Value::str(&s.chars().rev().collect::<String>()),
+                _ => return bad(),
+            },
             "range" => {
                 let (x, y, z) = (int(0)?, int(1)?, if a.len() > 2 { int(2)? } else { 1 });
                 if z == 0 {
@@ -1145,13 +1356,29 @@ impl<'a, 't> Ctx<'a, 't> {
             "tointeger" => match &a[0] {
                 Int(i) => Int(*i),
                 Float(f) => Int(*f as i64),
-                Str(s) => s.trim().parse().map(Int).or_else(|_| s.trim().parse::<f64>().map(|f| Int(f as i64))).unwrap_or(Null),
+                Str(s) => s
+                    .trim()
+                    .parse()
+                    .map(Int)
+                    .or_else(|_| s.trim().parse::<f64>().map(|f| Int(f as i64)))
+                    .unwrap_or(Null),
                 Bool(b) => Int(*b as i64),
                 _ => return bad(),
             },
-            "tofloat" => match &a[0] { Str(s) => s.trim().parse().map(Float).unwrap_or(Null), v => v.num().map_or_else(bad, |x| Ok(Float(x)))? },
-            "toboolean" => match &a[0] { Bool(b) => Bool(*b), Str(s) => s.to_lowercase().parse().map(Bool).unwrap_or(Null), _ => return bad() },
-            "tostring" => match &a[0] { Str(_) => a[0].clone(), Int(_) | Float(_) | Bool(_) => Value::str(&show(&Ex::Lit(a[0].clone()), &|_| String::new())), _ => return bad() },
+            "tofloat" => match &a[0] {
+                Str(s) => s.trim().parse().map(Float).unwrap_or(Null),
+                v => v.num().map_or_else(bad, |x| Ok(Float(x)))?,
+            },
+            "toboolean" => match &a[0] {
+                Bool(b) => Bool(*b),
+                Str(s) => s.to_lowercase().parse().map(Bool).unwrap_or(Null),
+                _ => return bad(),
+            },
+            "tostring" => match &a[0] {
+                Str(_) => a[0].clone(),
+                Int(_) | Float(_) | Bool(_) => Value::str(&show(&Ex::Lit(a[0].clone()), &|_| String::new())),
+                _ => return bad(),
+            },
             "tolower" | "lower" => Value::str(&s(0)?.to_lowercase()),
             "toupper" | "upper" => Value::str(&s(0)?.to_uppercase()),
             "trim" => Value::str(s(0)?.trim()),
@@ -1170,7 +1397,10 @@ impl<'a, 't> Ctx<'a, 't> {
                 let len = if a.len() > 2 { int(2)?.max(0) as usize } else { usize::MAX };
                 Value::str(&s(0)?.chars().skip(from).take(len).collect::<String>())
             }
-            "abs" => match a[0] { Int(i) => Int(i.checked_abs().ok_or("integer overflow")?), _ => f(f64::abs)? },
+            "abs" => match a[0] {
+                Int(i) => Int(i.checked_abs().ok_or("integer overflow")?),
+                _ => f(f64::abs)?,
+            },
             "ceil" => f(f64::ceil)?,
             "floor" => f(f64::floor)?,
             "round" => f(f64::round)?,
@@ -1180,7 +1410,9 @@ impl<'a, 't> Ctx<'a, 't> {
             "sign" => f(|x| if x == 0.0 { 0.0 } else { x.signum() })?,
             "timestamp" => Int(crate::now_ms() as i64),
             "similarity" => {
-                let (Some(x), Some(y)) = (graph::as_vec(&a[0]), graph::as_vec(&a[1])) else { return Err("similarity() needs two lists of numbers".into()) };
+                let (Some(x), Some(y)) = (graph::as_vec(&a[0]), graph::as_vec(&a[1])) else {
+                    return Err("similarity() needs two lists of numbers".into());
+                };
                 if x.len() != y.len() {
                     return Err("similarity() needs two lists of the same length".into());
                 }
@@ -1191,7 +1423,9 @@ impl<'a, 't> Ctx<'a, 't> {
     }
 
     pub fn json(&self, v: &Value) -> Res<J> {
-        let props = |m: &Props| -> Res<J> { Ok(J::Object(m.iter().map(|(k, v)| Ok((k.clone(), self.json(v)?))).collect::<Res<_>>()?)) };
+        let props = |m: &Props| -> Res<J> {
+            Ok(J::Object(m.iter().map(|(k, v)| Ok((k.clone(), self.json(v)?))).collect::<Res<_>>()?))
+        };
         Ok(match v {
             Value::Null => J::Null,
             Value::Bool(b) => json!(b),
@@ -1201,11 +1435,15 @@ impl<'a, 't> Ctx<'a, 't> {
             Value::List(l) => J::Array(l.iter().map(|x| self.json(x)).collect::<Res<_>>()?),
             Value::Map(m) => props(m)?,
             Value::Node(i) => match graph::node(self.kv, *i)? {
-                Some(n) => json!({"_node": i, "labels": n.labels.iter().map(|l| &self.cat.labels[*l as usize]).collect::<Vec<_>>(), "props": props(&n.props)?}),
+                Some(n) => {
+                    json!({"_node": i, "labels": n.labels.iter().map(|l| &self.cat.labels[*l as usize]).collect::<Vec<_>>(), "props": props(&n.props)?})
+                }
                 None => json!({"_node": i, "deleted": true}),
             },
             Value::Edge(i) => match graph::edge(self.kv, *i)? {
-                Some(e) => json!({"_edge": i, "type": self.cat.types[e.typ as usize], "src": e.src, "dst": e.dst, "props": props(&e.props)?}),
+                Some(e) => {
+                    json!({"_edge": i, "type": self.cat.types[e.typ as usize], "src": e.src, "dst": e.dst, "props": props(&e.props)?})
+                }
                 None => json!({"_edge": i, "deleted": true}),
             },
             Value::Path(p) => json!({
@@ -1234,7 +1472,14 @@ impl<'a, 't> Ctx<'a, 't> {
         // (sort keys, output row)
         let mut rows: Vec<(Vec<Value>, Vec<Value>)> = vec![];
         let sort = |rows: &mut Vec<(Vec<Value>, Vec<Value>)>| {
-            rows.sort_by(|a, b| p.order.iter().zip(a.0.iter().zip(&b.0)).map(|((_, d), (x, y))| if *d { y.order(x) } else { x.order(y) }).find(|c| *c != Ordering::Equal).unwrap_or(Ordering::Equal))
+            rows.sort_by(|a, b| {
+                p.order
+                    .iter()
+                    .zip(a.0.iter().zip(&b.0))
+                    .map(|((_, d), (x, y))| if *d { y.order(x) } else { x.order(y) })
+                    .find(|c| *c != Ordering::Equal)
+                    .unwrap_or(Ordering::Equal)
+            })
         };
         let mut seen: HashSet<Vec<u8>> = HashSet::new();
         let mut out = Batch::new(w);
@@ -1245,7 +1490,11 @@ impl<'a, 't> Ctx<'a, 't> {
                 return Ok(true);
             }
             if sorted {
-                let k = p.order.iter().map(|(e, _)| self.eval(e, if p.order_out { &r } else { inp.unwrap() })).collect::<Res<_>>()?;
+                let k = p
+                    .order
+                    .iter()
+                    .map(|(e, _)| self.eval(e, if p.order_out { &r } else { inp.unwrap() }))
+                    .collect::<Res<_>>()?;
                 let heft = w + p.order.len() + heft(&r);
                 rows.push((k, r));
                 match want {
@@ -1360,16 +1609,36 @@ impl<'a, 't> Ctx<'a, 't> {
 
 fn width(o: &Op) -> usize {
     match &o.kind {
-        OpKind::AllNodes { slot } | OpKind::LabelScan { slot, .. } | OpKind::NodeById { slot, .. } | OpKind::IndexSeek { slot, .. }
-        | OpKind::IndexRange { slot, .. } | OpKind::IndexPick { slot, .. } | OpKind::Path { slot, .. } | OpKind::Unwind { slot, .. } => slot + 1,
-        OpKind::Expand { rel, to, .. } | OpKind::VarExpand { rel, to, .. } | OpKind::Shortest { rel, to, .. } => rel.max(to) + 1,
+        OpKind::AllNodes { slot }
+        | OpKind::LabelScan { slot, .. }
+        | OpKind::NodeById { slot, .. }
+        | OpKind::IndexSeek { slot, .. }
+        | OpKind::IndexRange { slot, .. }
+        | OpKind::IndexPick { slot, .. }
+        | OpKind::Path { slot, .. }
+        | OpKind::Unwind { slot, .. } => slot + 1,
+        OpKind::Expand { rel, to, .. } | OpKind::VarExpand { rel, to, .. } | OpKind::Shortest { rel, to, .. } => {
+            rel.max(to) + 1
+        }
         _ => 0,
     }
 }
 
 /// Memory that text of its own adds to these values, counted in units of one value.
 fn heft(v: &[Value]) -> usize {
-    v.iter().map(|v| if let Value::Str(s) = v { if Arc::strong_count(s) <= 2 { s.len() / 16 } else { 0 } } else { 0 }).sum()
+    v.iter()
+        .map(|v| {
+            if let Value::Str(s) = v {
+                if Arc::strong_count(s) <= 2 {
+                    s.len() / 16
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        })
+        .sum()
 }
 
 fn at(l: &[Value], i: i64) -> Value {
@@ -1403,12 +1672,20 @@ fn binary(o: Bin, a: Value, b: Value) -> Res<Value> {
                         _ => {}
                     }
                 }
-                if unknown { Null } else { Bool(false) }
+                if unknown {
+                    Null
+                } else {
+                    Bool(false)
+                }
             }
             _ => return Err("IN needs a list on its right side".into()),
         },
         Bin::Starts | Bin::Ends | Bin::Contains => match (a.as_str(), b.as_str()) {
-            (Some(x), Some(y)) => Bool(match o { Bin::Starts => x.starts_with(y), Bin::Ends => x.ends_with(y), _ => x.contains(y) }),
+            (Some(x), Some(y)) => Bool(match o {
+                Bin::Starts => x.starts_with(y),
+                Bin::Ends => x.ends_with(y),
+                _ => x.contains(y),
+            }),
             _ => Null,
         },
         _ => {
@@ -1426,10 +1703,17 @@ fn binary(o: Bin, a: Value, b: Value) -> Res<Value> {
                 (Bin::Add, List(x), List(y)) => Value::list(x.iter().chain(y.iter()).cloned().collect()),
                 (Bin::Add, List(x), y) => Value::list(x.iter().cloned().chain([y.clone()]).collect()),
                 (Bin::Add, Str(x), Str(y)) => Value::str(&format!("{x}{y}")),
-                (Bin::Add, Str(x), y) if y.num().is_some() => Value::str(&format!("{x}{}", show(&Ex::Lit(y.clone()), &|_| String::new()))),
+                (Bin::Add, Str(x), y) if y.num().is_some() => {
+                    Value::str(&format!("{x}{}", show(&Ex::Lit(y.clone()), &|_| String::new())))
+                }
                 _ => match (a.num(), b.num()) {
                     (Some(x), Some(y)) => Float(match o {
-                        Bin::Add => x + y, Bin::Sub => x - y, Bin::Mul => x * y, Bin::Div => x / y, Bin::Mod => x % y, _ => x.powf(y),
+                        Bin::Add => x + y,
+                        Bin::Sub => x - y,
+                        Bin::Mul => x * y,
+                        Bin::Div => x / y,
+                        Bin::Mod => x % y,
+                        _ => x.powf(y),
                     }),
                     _ => return Err(format!("can't do arithmetic on a {} and a {}", a.kind(), b.kind()).into()),
                 },
@@ -1450,8 +1734,25 @@ struct Acc {
 }
 impl Acc {
     fn new(a: &Agg) -> Self {
-        let kind = match a.name.as_str() { "count" => 0, "sum" => 1, "avg" => 2, "min" => 3, "max" => 4, "collect" => 5, _ => 6 };
-        Acc { kind, seen: a.distinct.then(HashSet::new), n: 0, sum: 0.0, int: Some(0), sq: 0.0, best: Value::Null, list: vec![] }
+        let kind = match a.name.as_str() {
+            "count" => 0,
+            "sum" => 1,
+            "avg" => 2,
+            "min" => 3,
+            "max" => 4,
+            "collect" => 5,
+            _ => 6,
+        };
+        Acc {
+            kind,
+            seen: a.distinct.then(HashSet::new),
+            n: 0,
+            sum: 0.0,
+            int: Some(0),
+            sq: 0.0,
+            best: Value::Null,
+            list: vec![],
+        }
     }
     /// Returns how many values it now has to keep in memory for this one.
     fn add(&mut self, v: Value) -> Res<usize> {
@@ -1479,8 +1780,16 @@ impl Acc {
                 self.sum += x;
                 self.sq += d * (x - self.sum / self.n as f64);
             }
-            3 => if self.best.is_null() || v.order(&self.best).is_lt() { self.best = v },
-            4 => if self.best.is_null() || v.order(&self.best).is_gt() { self.best = v },
+            3 => {
+                if self.best.is_null() || v.order(&self.best).is_lt() {
+                    self.best = v
+                }
+            }
+            4 => {
+                if self.best.is_null() || v.order(&self.best).is_gt() {
+                    self.best = v
+                }
+            }
             _ => {
                 held += 1 + heft(std::slice::from_ref(&v));
                 self.list.push(v);
@@ -1495,7 +1804,13 @@ impl Acc {
                 Some(i) => Value::Int(i64::try_from(i).map_err(|_| "integer overflow in sum()")?),
                 None => Value::Float(self.sum),
             },
-            2 => if self.n == 0 { Value::Null } else { Value::Float(self.int.map_or(self.sum, |i| i as f64) / self.n as f64) },
+            2 => {
+                if self.n == 0 {
+                    Value::Null
+                } else {
+                    Value::Float(self.int.map_or(self.sum, |i| i as f64) / self.n as f64)
+                }
+            }
             3 | 4 => self.best,
             5 => Value::list(self.list),
             _ => Value::Float(if self.n < 2 { 0.0 } else { (self.sq / (self.n as f64 - 1.0)).sqrt() }),
@@ -1505,12 +1820,46 @@ impl Acc {
 
 /// (name, fewest arguments, most arguments)
 pub const FUNCS: [(&str, usize, usize); 40] = [
-    ("id", 1, 1), ("labels", 1, 1), ("type", 1, 1), ("startnode", 1, 1), ("endnode", 1, 1), ("properties", 1, 1), ("keys", 1, 1),
-    ("degree", 1, 1), ("size", 1, 1), ("length", 1, 1), ("nodes", 1, 1), ("relationships", 1, 1), ("head", 1, 1), ("last", 1, 1),
-    ("tail", 1, 1), ("reverse", 1, 1), ("range", 2, 3), ("tointeger", 1, 1), ("tofloat", 1, 1), ("toboolean", 1, 1), ("tostring", 1, 1),
-    ("tolower", 1, 1), ("lower", 1, 1), ("toupper", 1, 1), ("upper", 1, 1), ("trim", 1, 1), ("split", 2, 2), ("replace", 3, 3),
-    ("substring", 2, 3), ("abs", 1, 1), ("ceil", 1, 1), ("floor", 1, 1), ("round", 1, 1), ("sqrt", 1, 1), ("log", 1, 1), ("exp", 1, 1),
-    ("sign", 1, 1), ("timestamp", 0, 0), ("similarity", 2, 2), ("coalesce", 1, 100),
+    ("id", 1, 1),
+    ("labels", 1, 1),
+    ("type", 1, 1),
+    ("startnode", 1, 1),
+    ("endnode", 1, 1),
+    ("properties", 1, 1),
+    ("keys", 1, 1),
+    ("degree", 1, 1),
+    ("size", 1, 1),
+    ("length", 1, 1),
+    ("nodes", 1, 1),
+    ("relationships", 1, 1),
+    ("head", 1, 1),
+    ("last", 1, 1),
+    ("tail", 1, 1),
+    ("reverse", 1, 1),
+    ("range", 2, 3),
+    ("tointeger", 1, 1),
+    ("tofloat", 1, 1),
+    ("toboolean", 1, 1),
+    ("tostring", 1, 1),
+    ("tolower", 1, 1),
+    ("lower", 1, 1),
+    ("toupper", 1, 1),
+    ("upper", 1, 1),
+    ("trim", 1, 1),
+    ("split", 2, 2),
+    ("replace", 3, 3),
+    ("substring", 2, 3),
+    ("abs", 1, 1),
+    ("ceil", 1, 1),
+    ("floor", 1, 1),
+    ("round", 1, 1),
+    ("sqrt", 1, 1),
+    ("log", 1, 1),
+    ("exp", 1, 1),
+    ("sign", 1, 1),
+    ("timestamp", 0, 0),
+    ("similarity", 2, 2),
+    ("coalesce", 1, 100),
 ];
 
 /// Everything a running statement needs. Reads and writes share it.
@@ -1566,7 +1915,12 @@ impl Job<'_, '_> {
     }
 
     fn w(&mut self, f: impl FnOnce(&mut Writer) -> Res<u64>) -> Res<u64> {
-        let mut w = Writer { kv: self.kv, cat: Arc::make_mut(self.cat), vecs: self.changes, n: std::mem::take(&mut self.counts) };
+        let mut w = Writer {
+            kv: self.kv,
+            cat: Arc::make_mut(self.cat),
+            vecs: self.changes,
+            n: std::mem::take(&mut self.counts),
+        };
         let r = f(&mut w);
         self.counts = w.n;
         r
@@ -1597,7 +1951,9 @@ impl Job<'_, '_> {
             }
         }
         for (s, a, b, t, props) in &m.rels {
-            let (Value::Node(a), Value::Node(b)) = (&r[*a], &r[*b]) else { return Err("a relationship needs two nodes".into()) };
+            let (Value::Node(a), Value::Node(b)) = (&r[*a], &r[*b]) else {
+                return Err("a relationship needs two nodes".into());
+            };
             let (a, b) = (*a, *b);
             let p = self.props(props, r)?;
             r[*s] = Value::Edge(self.w(|w| w.create_edge(a, t, b, p))?);
@@ -1632,7 +1988,8 @@ impl Job<'_, '_> {
                                     }
                                 }
                                 Ok(())
-                            }).map(|_| 0)
+                            })
+                            .map(|_| 0)
                         })?,
                         Value::Null => 0,
                         _ => return Err("only nodes have labels".into()),
@@ -1641,7 +1998,13 @@ impl Job<'_, '_> {
                 }
             };
             match target {
-                Value::Node(n) => self.w(|w| w.update_node(n, |_, x| { change(&mut x.props); Ok(()) }).map(|_| 0))?,
+                Value::Node(n) => self.w(|w| {
+                    w.update_node(n, |_, x| {
+                        change(&mut x.props);
+                        Ok(())
+                    })
+                    .map(|_| 0)
+                })?,
                 Value::Edge(n) => self.w(|w| w.update_edge(n, change).map(|_| 0))?,
                 Value::Null => 0,
                 v => return Err(format!("can't set properties on a {}", v.kind()).into()),

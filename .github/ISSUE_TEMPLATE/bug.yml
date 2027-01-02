@@ -1,0 +1,22 @@
+name: Something is wrong
+description: A wrong answer, a crash, or something that doesn't work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: How can we see it ourselves?
+      description: The queries or commands, with a little data if it matters.
+      render: shell
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: The output of `hopdb --version`, and Mac, Windows or Linux.
+    validations: { required: true }

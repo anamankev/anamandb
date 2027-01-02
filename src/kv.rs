@@ -2,7 +2,10 @@
 //! Everything above this file sees ten byte tables. A write transaction keeps an undo log, so
 //! one failing statement can be rolled back without losing the others sharing its fsync.
 use crate::Res;
-use redb::{AccessGuard, Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, Table, TableDefinition, WriteTransaction};
+use redb::{
+    AccessGuard, Database, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, Table, TableDefinition,
+    WriteTransaction,
+};
 use std::cell::{Cell, OnceCell};
 
 pub const NODES: usize = 0; // node id -> labels, props
@@ -19,8 +22,16 @@ const N: usize = 10;
 
 type Def = TableDefinition<'static, &'static [u8], &'static [u8]>;
 const DEFS: [Def; N] = [
-    Def::new("nodes"), Def::new("edges"), Def::new("out"), Def::new("in"), Def::new("label"),
-    Def::new("idx"), Def::new("ft"), Def::new("ftdoc"), Def::new("vec"), Def::new("meta"),
+    Def::new("nodes"),
+    Def::new("edges"),
+    Def::new("out"),
+    Def::new("in"),
+    Def::new("label"),
+    Def::new("idx"),
+    Def::new("ft"),
+    Def::new("ftdoc"),
+    Def::new("vec"),
+    Def::new("meta"),
 ];
 
 pub type Guard<'a> = AccessGuard<'a, &'static [u8]>;
@@ -119,7 +130,13 @@ impl Kv<'_> {
     }
 
     /// Walk keys in `[lo, hi)`. The callback returns false to stop.
-    pub fn range(&self, t: usize, lo: &[u8], hi: Option<&[u8]>, f: &mut dyn FnMut(&[u8], &[u8]) -> Res<bool>) -> Res<()> {
+    pub fn range(
+        &self,
+        t: usize,
+        lo: &[u8],
+        hi: Option<&[u8]>,
+        f: &mut dyn FnMut(&[u8], &[u8]) -> Res<bool>,
+    ) -> Res<()> {
         bump(&self.reads.seeks, 1);
         macro_rules! go {
             ($tab:expr) => {

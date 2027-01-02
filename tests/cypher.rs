@@ -16,18 +16,39 @@ fn reads() {
     let db = people();
     let t = |s: &str, want: serde_json::Value| assert_eq!(json!(q(&db, s)), want, "{s}");
     t("MATCH (n:Person) WHERE n.age > 30 RETURN n.name ORDER BY n.age DESC", json!([["Bob"], ["Ada"]]));
-    t("MATCH (a {name:'Ada'})-[r:KNOWS]->(b) RETURN b.name AS n, r.since ORDER BY n", json!([["Bob", 2001], ["Cy", null]]));
-    t("MATCH (a:Person)<-[:KNOWS]-(b) RETURN a.name, count(*) AS n ORDER BY n DESC, a.name", json!([["Cy", 2], ["Bob", 1], ["Di", 1]]));
+    t(
+        "MATCH (a {name:'Ada'})-[r:KNOWS]->(b) RETURN b.name AS n, r.since ORDER BY n",
+        json!([["Bob", 2001], ["Cy", null]]),
+    );
+    t(
+        "MATCH (a:Person)<-[:KNOWS]-(b) RETURN a.name, count(*) AS n ORDER BY n DESC, a.name",
+        json!([["Cy", 2], ["Bob", 1], ["Di", 1]]),
+    );
     t("MATCH (a {name:'Ada'})-[:KNOWS*1..2]->(b) RETURN DISTINCT b.name ORDER BY b.name", json!([["Bob"], ["Cy"]]));
     t("MATCH p = shortestPath((a {name:'Bob'})-[:KNOWS|LIKES*..5]->(b {name:'Ada'})) RETURN [n IN nodes(p) | n.name], length(p)", json!([[["Bob", "Cy", "Ada"], 2]]));
-    t("MATCH (a:Person) OPTIONAL MATCH (a)-[:LIKES]->(b) RETURN a.name, b.name ORDER BY a.name", json!([["Ada", null], ["Bob", null], ["Cy", "Ada"], ["Di", null]]));
-    t("MATCH (a:Person) WHERE NOT (a)-[:LIKES]->() AND a.age IS NOT NULL RETURN a.name ORDER BY a.name", json!([["Ada"], ["Bob"]]));
-    t("MATCH (a:Person) WHERE EXISTS { (a)-[:KNOWS]->(b) WHERE b.age < 30 } RETURN a.name ORDER BY a.name", json!([["Ada"], ["Bob"]]));
-    t("MATCH (a:Person)-[:KNOWS]->(b) WITH a, collect(b.name) AS f, count(b) AS n WHERE n > 1 RETURN a.name, size(f)", json!([["Ada", 2]]));
+    t(
+        "MATCH (a:Person) OPTIONAL MATCH (a)-[:LIKES]->(b) RETURN a.name, b.name ORDER BY a.name",
+        json!([["Ada", null], ["Bob", null], ["Cy", "Ada"], ["Di", null]]),
+    );
+    t(
+        "MATCH (a:Person) WHERE NOT (a)-[:LIKES]->() AND a.age IS NOT NULL RETURN a.name ORDER BY a.name",
+        json!([["Ada"], ["Bob"]]),
+    );
+    t(
+        "MATCH (a:Person) WHERE EXISTS { (a)-[:KNOWS]->(b) WHERE b.age < 30 } RETURN a.name ORDER BY a.name",
+        json!([["Ada"], ["Bob"]]),
+    );
+    t(
+        "MATCH (a:Person)-[:KNOWS]->(b) WITH a, collect(b.name) AS f, count(b) AS n WHERE n > 1 RETURN a.name, size(f)",
+        json!([["Ada", 2]]),
+    );
     t("MATCH (n:Admin:Person) RETURN n.name, labels(n)", json!([["Di", ["Person", "Admin"]]]));
     t("MATCH (n:Nope) RETURN n", json!([]));
     t("MATCH (n)-[:NOPE]->() RETURN n", json!([]));
-    t("MATCH (n) RETURN count(n), avg(n.age), min(n.name), max(n.age), sum(n.age)", json!([[4, 35.333333333333336, "Ada", 41, 106]]));
+    t(
+        "MATCH (n) RETURN count(n), avg(n.age), min(n.name), max(n.age), sum(n.age)",
+        json!([[4, 35.333333333333336, "Ada", 41, 106]]),
+    );
     t("MATCH (n:Nope) RETURN count(*), sum(n.x), collect(n)", json!([[0, 0, []]]));
     t("MATCH (n:Nope) RETURN n.x, count(*)", json!([]));
     t("UNWIND [3,1,2,3] AS x RETURN DISTINCT x ORDER BY x SKIP 1 LIMIT 1", json!([[2]]));
@@ -51,17 +72,46 @@ fn reads() {
 fn expressions() {
     let db = mem();
     for (e, want) in [
-        ("1 + 2 * 3 - 4 / 2", json!(5)), ("7 / 2", json!(3)), ("7 / 2.0", json!(3.5)), ("2 ^ 3", json!(8.0)), ("-2 + 1", json!(-1)),
-        ("NOT false AND true", json!(true)), ("null = null", json!(null)), ("null OR true", json!(true)), ("null AND false", json!(false)),
-        ("1 < 2 < 3", json!(true)), ("3 > 2 > 2", json!(false)), ("1 = 1.0", json!(true)), ("9007199254740993 = 9007199254740992.0", json!(false)),
-        ("'a' + 'b'", json!("ab")), ("[1,2] + 3", json!([1, 2, 3])), ("[1,2,3][-1]", json!(3)), ("[1,2,3,4][1..3]", json!([2, 3])),
-        ("2 IN [1,2]", json!(true)), ("3 IN [1,null]", json!(null)), ("[x IN [1,2,3] WHERE x > 1 | x * x]", json!([4, 9])),
-        ("[1 IN [1], 2]", json!([true, 2])), ("any(x IN [1,2] WHERE x = 2)", json!(true)), ("all(x IN [] WHERE x = 2)", json!(true)),
-        ("CASE WHEN 1 > 2 THEN 'a' ELSE 'b' END", json!("b")), ("CASE 3 WHEN 3 THEN 'x' END", json!("x")), ("{a: {b: 2}}.a.b", json!(2)),
-        ("'It''s'", json!(null)), ("\"it's\\n\"", json!("it's\n")), ("toInteger('12')", json!(12)), ("toString(1.0)", json!("1.0")),
-        ("size('héé')", json!(3)), ("substring('hello', 1, 3)", json!("ell")), ("split('a,b', ',')", json!(["a", "b"])),
-        ("coalesce(null, 2)", json!(2)), ("range(5, 1, -2)", json!([5, 3, 1])), ("range(1, 0)", json!([])), ("'abc' STARTS WITH 'ab' AND 'abc' ENDS WITH 'c' AND 'abc' CONTAINS 'b'", json!(true)),
-        ("round(2.5)", json!(3.0)), ("similarity([1,0],[1,0])", json!(1.0)), ("1 XOR 1", json!(null)),
+        ("1 + 2 * 3 - 4 / 2", json!(5)),
+        ("7 / 2", json!(3)),
+        ("7 / 2.0", json!(3.5)),
+        ("2 ^ 3", json!(8.0)),
+        ("-2 + 1", json!(-1)),
+        ("NOT false AND true", json!(true)),
+        ("null = null", json!(null)),
+        ("null OR true", json!(true)),
+        ("null AND false", json!(false)),
+        ("1 < 2 < 3", json!(true)),
+        ("3 > 2 > 2", json!(false)),
+        ("1 = 1.0", json!(true)),
+        ("9007199254740993 = 9007199254740992.0", json!(false)),
+        ("'a' + 'b'", json!("ab")),
+        ("[1,2] + 3", json!([1, 2, 3])),
+        ("[1,2,3][-1]", json!(3)),
+        ("[1,2,3,4][1..3]", json!([2, 3])),
+        ("2 IN [1,2]", json!(true)),
+        ("3 IN [1,null]", json!(null)),
+        ("[x IN [1,2,3] WHERE x > 1 | x * x]", json!([4, 9])),
+        ("[1 IN [1], 2]", json!([true, 2])),
+        ("any(x IN [1,2] WHERE x = 2)", json!(true)),
+        ("all(x IN [] WHERE x = 2)", json!(true)),
+        ("CASE WHEN 1 > 2 THEN 'a' ELSE 'b' END", json!("b")),
+        ("CASE 3 WHEN 3 THEN 'x' END", json!("x")),
+        ("{a: {b: 2}}.a.b", json!(2)),
+        ("'It''s'", json!(null)),
+        ("\"it's\\n\"", json!("it's\n")),
+        ("toInteger('12')", json!(12)),
+        ("toString(1.0)", json!("1.0")),
+        ("size('héé')", json!(3)),
+        ("substring('hello', 1, 3)", json!("ell")),
+        ("split('a,b', ',')", json!(["a", "b"])),
+        ("coalesce(null, 2)", json!(2)),
+        ("range(5, 1, -2)", json!([5, 3, 1])),
+        ("range(1, 0)", json!([])),
+        ("'abc' STARTS WITH 'ab' AND 'abc' ENDS WITH 'c' AND 'abc' CONTAINS 'b'", json!(true)),
+        ("round(2.5)", json!(3.0)),
+        ("similarity([1,0],[1,0])", json!(1.0)),
+        ("1 XOR 1", json!(null)),
     ] {
         if want.is_null() && (e.contains("''") || e.contains("XOR")) {
             err(&db, &format!("RETURN {e} AS x"));
@@ -77,7 +127,10 @@ fn writes() {
     // MERGE matches, then creates
     q(&db, "MERGE (a:Person {name:'Ada'}) ON MATCH SET a.seen = 1 ON CREATE SET a.seen = 0");
     q(&db, "MERGE (a:Person {name:'Eve'}) ON MATCH SET a.seen = 1 ON CREATE SET a.seen = 0");
-    assert_eq!(json!(q(&db, "MATCH (n) WHERE n.seen IS NOT NULL RETURN n.name, n.seen ORDER BY n.name")), json!([["Ada", 1], ["Eve", 0]]));
+    assert_eq!(
+        json!(q(&db, "MATCH (n) WHERE n.seen IS NOT NULL RETURN n.name, n.seen ORDER BY n.name")),
+        json!([["Ada", 1], ["Eve", 0]])
+    );
     q(&db, "MATCH (a {name:'Ada'}), (e {name:'Eve'}) MERGE (a)-[r:KNOWS]->(e) SET r.w = 5");
     q(&db, "MATCH (a {name:'Ada'}), (e {name:'Eve'}) MERGE (a)-[r:KNOWS]->(e) SET r.w = r.w + 1");
     assert_eq!(json!(q(&db, "MATCH (:Person {name:'Ada'})-[r]->({name:'Eve'}) RETURN r.w")), json!([[6]]));
@@ -147,10 +200,17 @@ fn search_and_graph_in_one_query() {
     q(&db, "CREATE TEXT INDEX FOR (p:Passage) ON (p.body)");
     q(&db, "CREATE (d:Doc {title:'Storage'}), (:Passage {body:'fsync makes writes durable', emb:[1,0,0]})-[:IN]->(d), (:Passage {body:'crash recovery replays the log', emb:[0.9,0.1,0]})-[:IN]->(d),
         (:Passage {body:'bread needs flour', emb:[0,0,1]})");
-    assert_eq!(json!(q(&db, "CALL text.search('Passage','body','crashes', 5) YIELD node, score RETURN node.body")), json!([["crash recovery replays the log"]]));
+    assert_eq!(
+        json!(q(&db, "CALL text.search('Passage','body','crashes', 5) YIELD node, score RETURN node.body")),
+        json!([["crash recovery replays the log"]])
+    );
     let r = qp(&db, "CALL vector.search('Passage','emb', $v, 2) YIELD node, score MATCH (node)-[:IN]->(d) RETURN d.title, collect(node.body), count(*)", json!({"v": [1, 0, 0]}));
     assert_eq!((r[0][0].clone(), r[0][2].clone()), (json!("Storage"), json!(2)));
-    let r = qp(&db, "CALL hybrid.search('Passage', {text:'log', vector:$v, k:3}) YIELD node, score RETURN node.body LIMIT 1", json!({"v": [1, 0, 0]}));
+    let r = qp(
+        &db,
+        "CALL hybrid.search('Passage', {text:'log', vector:$v, k:3}) YIELD node, score RETURN node.body LIMIT 1",
+        json!({"v": [1, 0, 0]}),
+    );
     assert_eq!(r[0][0], json!("crash recovery replays the log"));
     err(&db, "CREATE (:Passage {emb:[1,2]})");
     q(&db, "MATCH (p:Passage {body:'bread needs flour'}) SET p.body = 'nothing', p.emb = null");
@@ -167,7 +227,10 @@ fn algorithms() {
     assert_eq!(r[0][0], json!("c"));
     let total: f64 = r.iter().map(|x| x[1].as_f64().unwrap()).sum();
     assert!((total - 1.0).abs() < 1e-6);
-    assert_eq!(json!(q(&db, "CALL algo.components() YIELD node, component RETURN component, count(*) AS n ORDER BY n DESC")), json!([[0, 3], [3, 2]]));
+    assert_eq!(
+        json!(q(&db, "CALL algo.components() YIELD node, component RETURN component, count(*) AS n ORDER BY n DESC")),
+        json!([[0, 3], [3, 2]])
+    );
 }
 
 #[test]
@@ -178,7 +241,9 @@ fn trace_tells_the_truth() {
     let r = db.query("MATCH (a:U {id: 5})-[:F]->(b) RETURN count(b) AS n", json!({})).unwrap();
     assert_eq!(r.rows[0][0], json!(50));
     let t = &r.trace;
-    let find = |t: &hopdb::db::Trace, n: &str| t.ops.iter().find(|o| o.0.name == n).unwrap_or_else(|| panic!("no {n} in\n{}", t.text())).1.clone();
+    let find = |t: &hopdb::db::Trace, n: &str| {
+        t.ops.iter().find(|o| o.0.name == n).unwrap_or_else(|| panic!("no {n} in\n{}", t.text())).1.clone()
+    };
     assert_eq!(find(t, "LabelScan").rows_out, 2000);
     assert_eq!(find(t, "Expand").rows, 50);
     assert_eq!((t.walked, t.walk.len()), (50, 50));
@@ -201,9 +266,32 @@ fn trace_tells_the_truth() {
 #[test]
 fn hostile_input() {
     let db = people();
-    for s in ["", "MATCH", "MATCH (n", "RETURN", "RETURN 1 +", "MATCH (n) RETURN m", "MATCH (n) WHERE count(n) > 1 RETURN n", "RETURN 'a", "RETURN $", "RETURN foo(1)",
-        "MATCH (n) RETURN n.name, n.name", "RETURN 9223372036854775807 + 1", "RETURN 99999999999999999999", "CREATE (n)-[:A|B]->(m)", "CREATE (n)-[]->(m)", "MATCH (n) RETURN n LIMIT -1",
-        "MATCH (n) SET n.x = n", "CALL nope()", "RETURN range(1, 9223372036854775807)", "MATCH ()-[r]->() MATCH ()-[r]->() RETURN r", "\u{0}", "RETURN 1 LIMIT 1 LIMIT 1", "RETURN [1,2", "MATCH (n) RETURN DISTINCT n.name ORDER BY n.age"] {
+    for s in [
+        "",
+        "MATCH",
+        "MATCH (n",
+        "RETURN",
+        "RETURN 1 +",
+        "MATCH (n) RETURN m",
+        "MATCH (n) WHERE count(n) > 1 RETURN n",
+        "RETURN 'a",
+        "RETURN $",
+        "RETURN foo(1)",
+        "MATCH (n) RETURN n.name, n.name",
+        "RETURN 9223372036854775807 + 1",
+        "RETURN 99999999999999999999",
+        "CREATE (n)-[:A|B]->(m)",
+        "CREATE (n)-[]->(m)",
+        "MATCH (n) RETURN n LIMIT -1",
+        "MATCH (n) SET n.x = n",
+        "CALL nope()",
+        "RETURN range(1, 9223372036854775807)",
+        "MATCH ()-[r]->() MATCH ()-[r]->() RETURN r",
+        "\u{0}",
+        "RETURN 1 LIMIT 1 LIMIT 1",
+        "RETURN [1,2",
+        "MATCH (n) RETURN DISTINCT n.name ORDER BY n.age",
+    ] {
         err(&db, s);
     }
     for s in ["(", "[", "NOT ", "-", "{a:", "CASE WHEN ", "[x IN [", "(a {b:", "size("] {
@@ -219,7 +307,9 @@ fn hostile_input() {
     let e = db.run("MATCH (a:K)-[r:E*]-(b) RETURN count(r)", Default::default(), &o).unwrap_err();
     assert_eq!(e.code, "timeout");
     assert!(t.elapsed() < Duration::from_secs(3));
-    let e = db.run("MATCH (a),(b),(c),(d),(e) RETURN collect(a), collect(b)", Default::default(), &Opts::default()).unwrap_err();
+    let e = db
+        .run("MATCH (a),(b),(c),(d),(e) RETURN collect(a), collect(b)", Default::default(), &Opts::default())
+        .unwrap_err();
     assert!(e.code == "too_large" || e.code == "timeout", "{e}");
 }
 
@@ -229,22 +319,28 @@ fn snapshots_do_not_move() {
     let db = std::sync::Arc::new(mem());
     q(&db, "UNWIND range(0, 9) AS i CREATE (:Acc {id: i, v: 100})");
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let hs: Vec<_> = (0..4u64).map(|t| {
-        let (db, stop) = (db.clone(), stop.clone());
-        std::thread::spawn(move || {
-            let mut r = Rng(t + 1);
-            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                if t < 2 {
-                    let (a, b) = (r.n(10), r.n(10));
-                    if a != b {
-                        qp(&db, "MATCH (a:Acc {id:$a}), (b:Acc {id:$b}) SET a.v = a.v - 1, b.v = b.v + 1", json!({"a": a, "b": b}));
+    let hs: Vec<_> = (0..4u64)
+        .map(|t| {
+            let (db, stop) = (db.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut r = Rng(t + 1);
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    if t < 2 {
+                        let (a, b) = (r.n(10), r.n(10));
+                        if a != b {
+                            qp(
+                                &db,
+                                "MATCH (a:Acc {id:$a}), (b:Acc {id:$b}) SET a.v = a.v - 1, b.v = b.v + 1",
+                                json!({"a": a, "b": b}),
+                            );
+                        }
+                    } else {
+                        assert_eq!(one(&db, "MATCH (a:Acc) RETURN sum(a.v)"), json!(1000));
                     }
-                } else {
-                    assert_eq!(one(&db, "MATCH (a:Acc) RETURN sum(a.v)"), json!(1000));
                 }
-            }
+            })
         })
-    }).collect();
+        .collect();
     std::thread::sleep(Duration::from_millis(700));
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     hs.into_iter().for_each(|h| h.join().unwrap());

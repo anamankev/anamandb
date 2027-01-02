@@ -51,7 +51,8 @@ fn run() -> Result<(), Any> {
             None => d.into(),
         })
     };
-    let (path, listen, server) = (flag("--db", "data.hop")?, flag("--listen", "127.0.0.1:7979")?, flag("--server", "")?);
+    let (path, listen, server) =
+        (flag("--db", "data.hop")?, flag("--listen", "127.0.0.1:7979")?, flag("--server", "")?);
     let writes = args.iter().position(|a| a == "--allow-writes").map(|i| args.remove(i)).is_some();
     let auto_tune = args.iter().position(|a| a == "--auto-tune").map(|i| args.remove(i)).is_some();
     let update = args.iter().position(|a| a == "--update").map(|i| args.remove(i)).is_some();
@@ -65,10 +66,12 @@ fn run() -> Result<(), Any> {
     }
     let arg = |i: usize| args.get(i).ok_or("missing argument: see hopdb --help");
     let env = |k| std::env::var(k).ok().filter(|t: &String| !t.is_empty());
-    let open = || Db::open(&path).map_err(|e| match e.msg.to_lowercase().contains("already open") {
+    let open = || {
+        Db::open(&path).map_err(|e| match e.msg.to_lowercase().contains("already open") {
         true => format!("{path} is open in another hopdb. Stop that one, or use it: its console and API are usually on http://127.0.0.1:7979, and hopdb mcp --server 127.0.0.1:7979 connects an agent"),
         false => format!("can't open {path}: {}", e.msg),
-    });
+    })
+    };
     // a mistyped name should not quietly give an empty database
     let there = || match std::path::Path::new(&path).exists() {
         true => open(),
@@ -77,9 +80,17 @@ fn run() -> Result<(), Any> {
     match args.first().map(String::as_str) {
         None => start(listen, !quiet),
         Some("start") => start(listen, !quiet),
-        Some("serve") => {
-            server::serve(Arc::new(open()?), server::Config { listen, token: env("HOPDB_TOKEN"), read_token: env("HOPDB_READ_TOKEN"), auto_tune, agent_writes: writes, file: path.clone().into() })
-        }
+        Some("serve") => server::serve(
+            Arc::new(open()?),
+            server::Config {
+                listen,
+                token: env("HOPDB_TOKEN"),
+                read_token: env("HOPDB_READ_TOKEN"),
+                auto_tune,
+                agent_writes: writes,
+                file: path.clone().into(),
+            },
+        ),
         Some("query") => {
             let p: J = args.get(2).map_or(Ok(J::Null), |p| serde_json::from_str(p))?;
             let q = arg(1)?;
@@ -99,13 +110,20 @@ fn run() -> Result<(), Any> {
             }
             Ok(())
         }
-        Some("mcp") if !server.is_empty() => Ok(mcp::relay(&server, env("HOPDB_TOKEN").or(env("HOPDB_READ_TOKEN")).as_deref())?),
+        Some("mcp") if !server.is_empty() => {
+            Ok(mcp::relay(&server, env("HOPDB_TOKEN").or(env("HOPDB_READ_TOKEN")).as_deref())?)
+        }
         Some("mcp") => Ok(mcp::stdio(&if writes { open()? } else { there()? }, writes)?),
         Some("import") => import(open, arg(1)?, update),
         Some("check") => {
             let bad = there()?.check()?;
             bad.iter().for_each(|b| println!("{b}"));
-            if bad.is_empty() { println!("ok"); Ok(()) } else { Err(format!("{} problems", bad.len()).into()) }
+            if bad.is_empty() {
+                println!("ok");
+                Ok(())
+            } else {
+                Err(format!("{} problems", bad.len()).into())
+            }
         }
         Some("backup") => {
             let to = std::path::Path::new(arg(1)?);
@@ -136,9 +154,17 @@ fn start(listen: String, browser: bool) -> Result<(), Any> {
     use std::io::{Read, Write};
     let url = format!("http://{listen}");
     let show = move |url: &str| {
-        let (cmd, args): (&str, &[&str]) = if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) } else if cfg!(target_os = "macos") { ("open", &[]) } else { ("xdg-open", &[]) };
+        let (cmd, args): (&str, &[&str]) = if cfg!(windows) {
+            ("rundll32", &["url.dll,FileProtocolHandler"])
+        } else if cfg!(target_os = "macos") {
+            ("open", &[])
+        } else {
+            ("xdg-open", &[])
+        };
         let quiet = std::process::Stdio::null;
-        if browser && std::process::Command::new(cmd).args(args).arg(url).stdout(quiet()).stderr(quiet()).spawn().is_err() {
+        if browser
+            && std::process::Command::new(cmd).args(args).arg(url).stdout(quiet()).stderr(quiet()).spawn().is_err()
+        {
             println!("hopdb: open {url} in your browser");
         }
     };
@@ -156,12 +182,14 @@ fn start(listen: String, browser: bool) -> Result<(), Any> {
         show(&url);
         return Ok(());
     }
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("can't find your home folder: use hopdb serve --db FILE")?;
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .ok_or("can't find your home folder: use hopdb serve --db FILE")?;
     let dir = std::path::Path::new(&home).join("hopdb");
     std::fs::create_dir_all(&dir)?;
     let file = dir.join("data.hop");
     let fresh = !file.exists();
-    let db = Db::open(file.to_str().ok_or("the home folder's name isn't valid text")?).map_err(|e| format!("can't open {}: {}", file.display(), e.msg))?;
+    let db = Db::open(file.to_str().ok_or("the home folder's name isn't valid text")?)
+        .map_err(|e| format!("can't open {}: {}", file.display(), e.msg))?;
     if fresh {
         hopdb::demo::load(&db)?;
     }
@@ -174,7 +202,10 @@ fn start(listen: String, browser: bool) -> Result<(), Any> {
             }
         }
     });
-    server::serve(Arc::new(db), server::Config { listen, token: None, read_token: None, auto_tune: true, agent_writes: false, file })
+    server::serve(
+        Arc::new(db),
+        server::Config { listen, token: None, read_token: None, auto_tune: true, agent_writes: false, file },
+    )
 }
 
 fn show(db: &Db, q: &str, p: J) -> Result<(), Any> {
@@ -207,7 +238,11 @@ fn row(l: &str) -> Result<Row, String> {
     let node = m.contains_key("label");
     let known: &[&str] = if node { &["label", "props"] } else { &["type", "from", "to", "props"] };
     if let Some(k) = m.keys().find(|k| !known.contains(&k.as_str())) {
-        return Err(format!("\"{k}\" isn't a key here: {} has {}", if node { "a node" } else { "an edge" }, known.join(", ")));
+        return Err(format!(
+            "\"{k}\" isn't a key here: {} has {}",
+            if node { "a node" } else { "an edge" },
+            known.join(", ")
+        ));
     }
     let props = match &j["props"] {
         J::Null => json!({}),
@@ -223,7 +258,12 @@ fn row(l: &str) -> Result<Row, String> {
     Ok(if node {
         Row::Node { label: j["label"].as_str().ok_or("label must be a string")?.into(), props }
     } else {
-        Row::Edge { typ: tick(j["type"].as_str().ok_or("expected a node with a label, or an edge with type, from and to")?), from: end("from")?, to: end("to")?, props }
+        Row::Edge {
+            typ: tick(j["type"].as_str().ok_or("expected a node with a label, or an edge with type, from and to")?),
+            from: end("from")?,
+            to: end("to")?,
+            props,
+        }
     })
 }
 
@@ -231,16 +271,25 @@ fn import(open: impl Fn() -> Result<Db, String>, file: &str, update: bool) -> Re
     let t = std::time::Instant::now();
     let read = || -> Result<_, Any> {
         let f = std::fs::File::open(file).map_err(|e| format!("can't read {file}: {e}"))?;
-        Ok(std::io::BufReader::new(f).lines().zip(1u64..).filter(|(l, _)| !l.as_ref().is_ok_and(|l| l.trim().is_empty())).map(|(l, n)| -> Result<Row, Any> {
-            Ok(row(&l?).map_err(|e| format!("line {n}: {e}"))?)
-        }))
+        Ok(std::io::BufReader::new(f)
+            .lines()
+            .zip(1u64..)
+            .filter(|(l, _)| !l.as_ref().is_ok_and(|l| l.trim().is_empty()))
+            .map(|(l, n)| -> Result<Row, Any> { Ok(row(&l?).map_err(|e| format!("line {n}: {e}"))?) }))
     };
     // read all of it first, so a mistake on the last line doesn't leave half a file in the database
     read()?.try_for_each(|r| r.map(drop))?;
     let db = open()?;
     let schema = db.schema()?;
     // the property that tells one node of a label from another
-    let key = |label: &str| schema["indexes"].as_array().into_iter().flatten().find(|i| i["label"] == label && i["kind"] == "unique").and_then(|i| i["property"].as_str());
+    let key = |label: &str| {
+        schema["indexes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|i| i["label"] == label && i["kind"] == "unique")
+            .and_then(|i| i["property"].as_str())
+    };
     let mut groups: BTreeMap<String, Vec<J>> = BTreeMap::new();
     let (mut nodes, mut edges, mut sent, mut lost) = (0, 0, 0, 0);
     let mut flush = |g: &mut BTreeMap<String, Vec<J>>, edge: bool| -> Result<(), Any> {
@@ -294,7 +343,8 @@ fn import(open: impl Fn() -> Result<Db, String>, file: &str, update: bool) -> Re
     if lost > 0 {
         eprintln!("warning: {lost} edges skipped because an end wasn't found");
     }
-    let same = if update { format!(", {} there already", (sent - lost).saturating_sub(nodes + edges)) } else { String::new() };
+    let same =
+        if update { format!(", {} there already", (sent - lost).saturating_sub(nodes + edges)) } else { String::new() };
     println!("{nodes} nodes and {edges} edges in {:.1} s{same}", t.elapsed().as_secs_f64());
     Ok(())
 }

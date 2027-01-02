@@ -51,17 +51,31 @@ fn access(app: &App, h: &HeaderMap) -> Result<bool, &'static str> {
         // No login, so make sure the browser really meant this address: a web page that points
         // its own domain at 127.0.0.1 still sends its own name here.
         let host = get(header::HOST);
-        let name = if host.starts_with('[') { host.split(']').next().unwrap_or("").trim_start_matches('[') } else { host.split(':').next().unwrap_or("") };
+        let name = if host.starts_with('[') {
+            host.split(']').next().unwrap_or("").trim_start_matches('[')
+        } else {
+            host.split(':').next().unwrap_or("")
+        };
         // Another site can't read an answer, but it could still start work here, such as a backup.
         let from = h.get("sec-fetch-site").and_then(|v| v.to_str().ok()).unwrap_or("none");
         if !matches!(from, "none" | "same-origin") {
             return Err("requests from other websites are refused");
         }
-        return if matches!(name, "localhost" | "127.0.0.1" | "::1") { Ok(true) } else { Err("unexpected Host header") };
+        return if matches!(name, "localhost" | "127.0.0.1" | "::1") {
+            Ok(true)
+        } else {
+            Err("unexpected Host header")
+        };
     }
     let t = get(header::AUTHORIZATION).strip_prefix("Bearer ").unwrap_or("");
     let is = |x: &Option<String>| x.as_ref().is_some_and(|x| same(x, t));
-    if is(&app.cfg.token) { Ok(true) } else if is(&app.cfg.read_token) { Ok(false) } else { Err("a valid token is required") }
+    if is(&app.cfg.token) {
+        Ok(true)
+    } else if is(&app.cfg.read_token) {
+        Ok(false)
+    } else {
+        Err("a valid token is required")
+    }
 }
 
 fn status(e: &Error) -> StatusCode {
@@ -77,7 +91,8 @@ fn status(e: &Error) -> StatusCode {
     }
 }
 fn reply(s: StatusCode, j: J) -> Response {
-    (s, [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], j.to_string()).into_response()
+    (s, [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], j.to_string())
+        .into_response()
 }
 fn fail(e: Error) -> Response {
     reply(status(&e), json!({"error": {"code": e.code, "message": e.msg}}))
@@ -105,11 +120,16 @@ fn route(db: &Db, post: bool, path: &str, b: &J, write: bool, left: Duration, go
         }
         (true, "/v1/transaction") => {
             let s = b["statements"].as_array().ok_or("statements must be a list")?;
-            let s = s.iter().map(|x| Ok((x["query"].as_str().ok_or("query must be a string")?.to_string(), params(&x["params"])?))).collect::<Res<Vec<_>>>()?;
+            let s = s
+                .iter()
+                .map(|x| Ok((x["query"].as_str().ok_or("query must be a string")?.to_string(), params(&x["params"])?)))
+                .collect::<Res<Vec<_>>>()?;
             json!({"results": db.transaction(s, &opts)?.iter().map(|r| r.json(trace)).collect::<Vec<_>>()})
         }
         (false, "/v1/schema") => db.schema()?,
-        (false, "/v1/traces") => json!({"traces": db.traces().iter().map(|t| json!({"id": t.id, "query": t.query, "at_ms": t.at_ms, "total_us": t.total_us, "advice": t.advice.len()})).collect::<Vec<_>>()}),
+        (false, "/v1/traces") => {
+            json!({"traces": db.traces().iter().map(|t| json!({"id": t.id, "query": t.query, "at_ms": t.at_ms, "total_us": t.total_us, "advice": t.advice.len()})).collect::<Vec<_>>()})
+        }
         (false, p) if p.starts_with("/v1/traces/") => {
             let t = p[11..].parse().ok().and_then(|i| db.trace(i));
             t.ok_or_else(|| Error::new("not_found", "no such trace: only the last 200 are kept".into()))?.json()
@@ -131,7 +151,11 @@ fn backup(app: &App) -> Result<Response, Error> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); // copies take disk space, so make one at a time
-    let tmp = app.cfg.file.with_file_name(format!("{}{}", copies(&app.cfg.file), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = app.cfg.file.with_file_name(format!(
+        "{}{}",
+        copies(&app.cfg.file),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     app.db.backup(&tmp)?;
     let file = std::fs::File::open(&tmp).and_then(|f| Ok((f.metadata()?.len(), f)));
     let _ = std::fs::remove_file(&tmp); // the open file stays readable, and nothing is left behind
@@ -142,9 +166,16 @@ fn backup(app: &App) -> Result<Response, Error> {
         b.truncate(n);
         Ok::<_, std::io::Error>((n > 0).then_some((Bytes::from(b), f)))
     });
-    Ok(([(header::CONTENT_TYPE, "application/octet-stream".to_string()), (header::CONTENT_LENGTH, len.to_string()),
-        (header::CONTENT_DISPOSITION, "attachment; filename=\"backup.hop\"".into()), (header::CACHE_CONTROL, "no-store".into())],
-        axum::body::Body::from_stream(body)).into_response())
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"backup.hop\"".into()),
+            (header::CACHE_CONTROL, "no-store".into()),
+        ],
+        axum::body::Body::from_stream(body),
+    )
+        .into_response())
 }
 
 async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: HeaderMap, body: Bytes) -> Response {
@@ -163,11 +194,19 @@ async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: Hea
     };
     let post = method == Method::POST;
     if !post && method != Method::GET {
-        return reply(StatusCode::METHOD_NOT_ALLOWED, json!({"error": {"code": "method", "message": "use GET or POST"}}));
+        return reply(
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({"error": {"code": "method", "message": "use GET or POST"}}),
+        );
     }
     // A form on another site can post here, but it can't send this content type without asking first.
-    if post && !h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json")) {
-        return reply(StatusCode::UNSUPPORTED_MEDIA_TYPE, json!({"error": {"code": "content_type", "message": "send application/json"}}));
+    if post
+        && !h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"))
+    {
+        return reply(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            json!({"error": {"code": "content_type", "message": "send application/json"}}),
+        );
     }
     let b: J = if post && !body.is_empty() {
         match serde_json::from_slice(&body) {
@@ -194,16 +233,22 @@ async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: Hea
     let flag = gone.0.clone();
     let done = tokio::task::spawn_blocking(move || {
         if path == "/v1/backup" && !post {
-            return if write { backup(&all).unwrap_or_else(fail) } else { fail(Error::new("read_only", "a backup needs the token that can write".into())) };
+            return if write {
+                backup(&all).unwrap_or_else(fail)
+            } else {
+                fail(Error::new("read_only", "a backup needs the token that can write".into()))
+            };
         }
         if path == "/mcp" {
             if !post {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();
             }
-            return mcp::handle(&db, &b, write && all.cfg.agent_writes, Some(&flag)).map_or_else(|| StatusCode::ACCEPTED.into_response(), |r| reply(StatusCode::OK, r));
+            return mcp::handle(&db, &b, write && all.cfg.agent_writes, Some(&flag))
+                .map_or_else(|| StatusCode::ACCEPTED.into_response(), |r| reply(StatusCode::OK, r));
         }
         route(&db, post, &path, &b, write, left, &flag).map_or_else(fail, |j| reply(StatusCode::OK, j))
-    }).await;
+    })
+    .await;
     done.unwrap_or_else(|_| fail(Error::storage("the query failed inside the database".into())))
 }
 

@@ -99,7 +99,12 @@ pub fn pull_the_plug(seed: u64) -> crate::Res<(u64, u64, Vec<String>)> {
     let db = open(&disk)?;
     db.query("CREATE UNIQUE INDEX FOR (n:N) ON (n.i)", J::Null)?;
     db.query("CREATE (:N {i: 0})", J::Null)?;
-    let fuse = { let mut d = disk.lock().unwrap(); let n = d.rand(600); d.cut_after(n); n };
+    let fuse = {
+        let mut d = disk.lock().unwrap();
+        let n = d.rand(600);
+        d.cut_after(n);
+        n
+    };
     let mut acked = 0;
     for i in 1..=fuse + 2 {
         db.query("MATCH (a:N {i: $p}) CREATE (a)-[:NEXT]->(:N {i: $i})", json!({"p": i - 1, "i": i}))?;
