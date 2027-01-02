@@ -1,5 +1,7 @@
 # hopdb
 
+[![test](https://github.com/anamankev/anamandb/actions/workflows/test.yml/badge.svg)](https://github.com/anamankev/anamandb/actions/workflows/test.yml)
+
 **[Try it in your browser](https://anamankev.github.io/anamandb/)**. The page runs the whole engine.
 
 The database that speeds itself up. It notices slow queries, builds the missing index, and keeps it only if the query got faster. Records, relationships, text and AI vectors live in one file, behind one binary.
@@ -28,12 +30,13 @@ RETURN t.name, collect(DISTINCT other.body), max(score) AS best ORDER BY best DE
 
 - **Cypher queries** with a planner that starts at the cheapest node. The supported subset is in [docs/QUERY.md](docs/QUERY.md).
 - **Traces on every query**, failed and timed-out ones included, kept for the last 200 and served at `/v1/traces/ID`.
-- **A tuner that measures.** It takes slow scans from the traces, builds the index, re-runs the query, and drops the index again unless the query got at least 1.5 times faster. With `serve --auto-tune` it does this in the background, once a slow scan has shown up twice. `/v1/tuned` lists what it did.
+- **A tuner that measures.** It takes slow scans from the traces, builds the index, re-runs the query, and drops the index again unless that query got at least 1.5 times faster and no other recent query slowed down. With `serve --auto-tune` it does this in the background, once a slow scan has shown up twice. Read-only users can't trigger it. `/v1/tuned` lists what it did.
 - **Backups while it runs:** `curl http://127.0.0.1:7979/v1/backup -o copy.hop` is a complete database from one moment. `hopdb backup COPY.hop` does it when no server is running.
 - **Transactions and snapshots.** Statements are all or nothing, readers never block the writer, and a query sees one moment in time.
 - **Search in the same query as relationships:** BM25 keywords, HNSW vectors, and both merged by rank.
 - **Network analysis:** shortest path, PageRank, connected components.
-- **Agents:** MCP over stdio (`hopdb mcp`, read-only by default) and at `/mcp`.
+- **Agents:** MCP over stdio (`hopdb mcp`) and at `/mcp`, both read-only unless you add `--allow-writes`. If hopdb is already running, `hopdb mcp --server 127.0.0.1:7979` connects through it.
+- **Import that checks first:** `hopdb import FILE.jsonl` reads the whole file for mistakes before it loads anything. Add `--update` to load a newer version of the same data.
 
 ```json
 {"mcpServers": {"hopdb": {"command": "/path/to/hopdb", "args": ["mcp", "--db", "/path/to/data.hop"]}}}
@@ -95,13 +98,14 @@ Reproduce with `cargo run --release --example bench -- DIR` and `python3 bench/s
 - **Rollback:** 1,500 random writes, with every table checked against the others.
 - **Power loss:** 344 simulated cuts that keep random and torn subsets of unsynced writes. The website's crash test runs the same code.
 - **Crashes:** 30 rounds of `kill -9`.
+- **Choosing between indexes:** thousands of random queries give the same answer with and without indexes.
 - **Java against the server:** 64 clients moving money through repeated `kill -9`, checking every balance. See [clients](clients/README.md).
-- **Automatic tuning:** a running server speeds up a repeated scan by itself, and doesn't retry a fix that didn't help.
+- **Automatic tuning:** a running server speeds up a repeated scan by itself, undoes an index that slows another query, keeps the ones you made, and doesn't retry a fix that didn't help.
 - **Backups:** copies taken while money moves between accounts each check out, with the total unchanged.
 - **Hostile queries:** ones that try to exhaust memory, stack or time, each answered with an error.
 - **HTTP and MCP** rules, including hostile Host headers and form posts.
 
-`hopdb check` runs the same table-against-table check on your own file.
+These run on Linux, Mac and Windows after every push, along with the four clients. `hopdb check` runs the same table-against-table check on your own file.
 
 ## Website
 
@@ -117,7 +121,7 @@ Host the folder anywhere. The download buttons show when `downloads/` is there. 
 
 The look is described in [site/DESIGN.md](site/DESIGN.md). `site/publish.sh` puts it on GitHub Pages. `python3 site/deploy.py NAME` puts it on Vercel with the token in `VERCEL_TOKEN`.
 
-`video/make.cjs` renders the 40 second film from the same engine: `python3 video/snippets/run.py && node video/make.cjs out.mp4`. It needs Playwright and ffmpeg.
+`video/make.cjs` renders the 30 second film from the same engine: `python3 video/snippets/run.py && node video/make.cjs out.mp4`. It needs Playwright and ffmpeg.
 
 ## Review
 
@@ -126,7 +130,9 @@ The look is described in [site/DESIGN.md](site/DESIGN.md). `site/publish.sh` put
 ## Limits
 
 - One machine and one writer. There is no replication.
-- Automatic tuning only adds indexes, and each one makes writes a little slower. A backup needs as much free disk as the copy.
+- Automatic tuning only adds indexes. Each one makes writes a little slower, and building one pauses writes, about half a second for 300,000 records.
+- Indexes speed up filters, but not sorting, `OR` or `max()`.
+- A backup needs as much free disk as the copy.
 - Vector indexes live in memory and are rebuilt at startup. Until that finishes, searches scan, which is slower but exact.
 - PageRank and components load every relationship into memory.
 - Storage is [redb](https://github.com/cberner/redb), a copy-on-write B-tree, so small commits cost more than in an append-only log.

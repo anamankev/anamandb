@@ -7,6 +7,7 @@ use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 use serde_json::{json, Value as J};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -17,14 +18,26 @@ pub struct Config {
     pub read_token: Option<String>,
     /// tune without being asked
     pub auto_tune: bool,
-    /// where a backup is written before it is sent: next to the database, where there is room for it
-    pub dir: std::path::PathBuf,
+    /// let agents write over /mcp
+    pub agent_writes: bool,
+    /// the database file. A backup is written next to it before it is sent, because there is room for it there
+    pub file: std::path::PathBuf,
 }
 
 struct App {
     db: Arc<Db>,
     cfg: Config,
     slots: Semaphore,
+    /// those who may only read get fewer, so they can't take the server away from everyone else
+    readers: Semaphore,
+}
+
+/// Stops a read when its client hangs up, which drops this.
+struct Gone(Arc<AtomicBool>);
+impl Drop for Gone {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -59,6 +72,7 @@ fn status(e: &Error) -> StatusCode {
         "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
         "storage" => StatusCode::INTERNAL_SERVER_ERROR,
         "not_found" => StatusCode::NOT_FOUND,
+        "busy" => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::BAD_REQUEST,
     }
 }
@@ -69,12 +83,19 @@ fn fail(e: Error) -> Response {
     reply(status(&e), json!({"error": {"code": e.code, "message": e.msg}}))
 }
 
-fn route(db: &Db, post: bool, path: &str, b: &J, write: bool) -> Res<J> {
+/// How long a request may take in all, waiting included.
+fn patience(b: &J, write: bool) -> Duration {
+    Duration::from_millis(b["timeout_ms"].as_u64().unwrap_or(30_000).clamp(1, if write { 600_000 } else { 60_000 }))
+}
+
+fn route(db: &Db, post: bool, path: &str, b: &J, write: bool, left: Duration, gone: &Arc<AtomicBool>) -> Res<J> {
     let opts = Opts {
         read_only: !write,
         quiet: b["quiet"] == true,
-        timeout: Duration::from_millis(b["timeout_ms"].as_u64().unwrap_or(30_000).clamp(1, 600_000)),
+        timeout: left,
+        cancel: Some(gone.clone()),
         max_rows: b["max_rows"].as_u64().unwrap_or(10_000).clamp(1, 1_000_000) as usize,
+        ..Default::default()
     };
     let trace = b["trace"] != false;
     Ok(match (post, path) {
@@ -101,12 +122,16 @@ fn route(db: &Db, post: bool, path: &str, b: &J, write: bool) -> Res<J> {
     })
 }
 
+fn copies(file: &std::path::Path) -> String {
+    format!(".{}-copy-", file.file_name().unwrap_or_default().to_string_lossy())
+}
+
 /// A copy of the database as it is now, as a file. Needs the writing token because it is a lot of work.
 fn backup(app: &App) -> Result<Response, Error> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); // copies take disk space, so make one at a time
-    let tmp = app.cfg.dir.join(format!(".hopdb-backup-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let tmp = app.cfg.file.with_file_name(format!("{}{}", copies(&app.cfg.file), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     app.db.backup(&tmp)?;
     let file = std::fs::File::open(&tmp).and_then(|f| Ok((f.metadata()?.len(), f)));
     let _ = std::fs::remove_file(&tmp); // the open file stays readable, and nothing is left behind
@@ -129,7 +154,7 @@ async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: Hea
     }
     if path == "/" {
         return ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")],
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'")],
             include_str!("console.html")).into_response();
     }
     let write = match access(&app, &h) {
@@ -152,8 +177,21 @@ async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: Hea
     } else {
         J::Null
     };
-    let Ok(_slot) = app.slots.acquire().await else { return fail(Error::storage("shutting down".into())) };
+    let all_of_it = patience(&b, write);
+    let began = std::time::Instant::now();
+    let wait = tokio::time::timeout(all_of_it, async {
+        let few = if write { None } else { Some(app.readers.acquire().await.ok()?) };
+        Some((few, app.slots.acquire().await.ok()?))
+    });
+    let _slot = match wait.await {
+        Ok(Some(s)) => s,
+        Ok(None) => return fail(Error::storage("shutting down".into())),
+        Err(_) => return fail(Error::new("busy", "the server was too busy to start this in time".into())),
+    };
+    let left = all_of_it.saturating_sub(began.elapsed()).max(Duration::from_millis(1));
     let (db, all) = (app.db.clone(), app.clone());
+    let gone = Gone(Default::default());
+    let flag = gone.0.clone();
     let done = tokio::task::spawn_blocking(move || {
         if path == "/v1/backup" && !post {
             return if write { backup(&all).unwrap_or_else(fail) } else { fail(Error::new("read_only", "a backup needs the token that can write".into())) };
@@ -162,9 +200,9 @@ async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: Hea
             if !post {
                 return StatusCode::METHOD_NOT_ALLOWED.into_response();
             }
-            return mcp::handle(&db, &b, write).map_or_else(|| StatusCode::ACCEPTED.into_response(), |r| reply(StatusCode::OK, r));
+            return mcp::handle(&db, &b, write && all.cfg.agent_writes, Some(&flag)).map_or_else(|| StatusCode::ACCEPTED.into_response(), |r| reply(StatusCode::OK, r));
         }
-        route(&db, post, &path, &b, write).map_or_else(fail, |j| reply(StatusCode::OK, j))
+        route(&db, post, &path, &b, write, left, &flag).map_or_else(fail, |j| reply(StatusCode::OK, j))
     }).await;
     done.unwrap_or_else(|_| fail(Error::storage("the query failed inside the database".into())))
 }
@@ -172,10 +210,23 @@ async fn serve_one(State(app): State<Arc<App>>, method: Method, uri: Uri, h: Hea
 pub fn serve(db: Arc<Db>, cfg: Config) -> Result<(), Box<dyn std::error::Error>> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build()?;
     rt.block_on(async {
-        let l = tokio::net::TcpListener::bind(&cfg.listen).await?;
+        let l = tokio::net::TcpListener::bind(&cfg.listen).await.map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => {
+                let (host, port) = cfg.listen.rsplit_once(':').unwrap_or((&cfg.listen, ""));
+                format!("{} is already in use, perhaps by another hopdb. Stop that one, or pick another address: --listen {host}:{}", cfg.listen, port.parse().map_or(7980, |p: u16| p.wrapping_add(1).max(1024)))
+            }
+            _ => format!("can't listen on {}: {e}", cfg.listen),
+        })?;
         let at = l.local_addr()?;
         if !at.ip().is_loopback() && cfg.token.is_none() {
             return Err("refusing to listen beyond this machine without HOPDB_TOKEN set".into());
+        }
+        // Left by a server that was killed in the middle of a backup. Nobody else can have this database open.
+        let dir = cfg.file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if f.file_name().to_string_lossy().strip_prefix(&copies(&cfg.file)).is_some_and(|n| n.parse::<u64>().is_ok()) {
+                let _ = std::fs::remove_file(f.path());
+            }
         }
         println!("hopdb: console and API on http://{at}  (MCP at /mcp{})", if cfg.auto_tune { ", tuning itself" } else { "" });
         if cfg.auto_tune {
@@ -192,7 +243,7 @@ pub fn serve(db: Arc<Db>, cfg: Config) -> Result<(), Box<dyn std::error::Error>>
                 }
             })?;
         }
-        let app = Arc::new(App { db, cfg, slots: Semaphore::new(256) });
+        let app = Arc::new(App { db, cfg, slots: Semaphore::new(256), readers: Semaphore::new(64) });
         let r: Router = Router::new().fallback(|s: State<Arc<App>>, r: Request| async move {
             let (p, b) = r.into_parts();
             // turn strangers away before reading, let alone holding, what they send

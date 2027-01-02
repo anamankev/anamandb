@@ -291,3 +291,108 @@ fn auto_tune_waits_for_a_second_scan_and_does_not_retry_what_did_not_help() {
     assert!(db.auto_tune(&Opts::default()).unwrap().is_empty());
     assert_eq!(db.tuned().len(), 1);
 }
+
+#[test]
+fn a_new_index_does_not_mislead_another_query() {
+    let db = mem();
+    q(&db, "UNWIND range(0, 19999) AS i CREATE (:Job {ts: i, status: CASE WHEN i % 400 = 0 THEN 'failed' ELSE 'active' END})");
+    q(&db, "CREATE INDEX FOR (j:Job) ON (j.ts)");
+    let ask = "MATCH (j:Job) WHERE j.status = 'active' AND j.ts >= 19990 RETURN count(j) AS n";
+    let reads = || {
+        let r = db.query(ask, J::Null).unwrap();
+        assert_eq!(r.rows, [[json!(10)]]);
+        r.trace.ops.iter().map(|o| o.1.rows + o.1.gets + o.1.seeks).sum::<u64>()
+    };
+    let before = reads();
+    q(&db, "CREATE INDEX FOR (j:Job) ON (j.status)");
+    let after = reads();
+    assert!(after < before * 4 + 100, "{before} reads became {after}");
+    // the other way round the status is what narrows it down
+    let r = db.query("MATCH (j:Job) WHERE j.status = 'failed' AND j.ts >= 0 RETURN count(j)", J::Null).unwrap();
+    assert_eq!(r.rows, [[json!(50)]]);
+    assert!(r.trace.ops[0].1.note.contains("used status"), "{}", r.trace.text());
+    // and between two nodes, it starts at the one with few
+    q(&db, "CREATE (:Box {id: 1})");
+    q(&db, "MATCH (j:Job {ts: 7}), (b:Box) CREATE (j)-[:IN]->(b)");
+    let r = db.query("MATCH (j:Job {status: 'active'})-[:IN]->(b:Box) RETURN j.ts", J::Null).unwrap();
+    assert_eq!(r.rows, [[json!(7)]]);
+    assert!(r.trace.ops.iter().map(|o| o.1.rows).sum::<u64>() < 50, "{}", r.trace.text());
+}
+
+#[test]
+fn indexes_the_tuner_made_give_way_to_the_users() {
+    let db = mem();
+    q(&db, "UNWIND range(0, 4999) AS i CREATE (:P {id: i, age: i % 1000})");
+    let ask = "MATCH (p:P) WHERE p.age = 7 RETURN count(p)";
+    let kinds = || db.query("SHOW INDEXES", J::Null).unwrap().rows;
+    for _ in 0..3 {
+        q(&db, ask);
+    }
+    assert_eq!(db.tune(&Opts::default()).unwrap()[0]["kept"], json!(true));
+    q(&db, "CREATE INDEX FOR (p:P) ON (p.age)"); // not a conflict: it becomes theirs
+    assert!(db.query("CREATE INDEX FOR (p:P) ON (p.age)", J::Null).is_err());
+    let tuner = Opts { tuner: true, ..Default::default() };
+    db.run("DROP INDEX FOR (p:P) ON (p.age)", Default::default(), &tuner).unwrap();
+    assert_eq!(kinds(), [[json!("P"), json!("age"), json!("range")]]);
+    // a unique index takes the place of a plain one, and then does its job
+    q(&db, "CREATE INDEX FOR (p:P) ON (p.id)");
+    q(&db, "CREATE UNIQUE INDEX FOR (p:P) ON (p.id)");
+    q(&db, "CREATE INDEX IF NOT EXISTS FOR (p:P) ON (p.id)");
+    assert_eq!(kinds().len(), 2);
+    assert!(db.query("CREATE (:P {id: 1})", J::Null).is_err());
+    assert!(db.query("CREATE UNIQUE INDEX FOR (p:P) ON (p.age)", J::Null).is_err()); // not unique, so nothing changes
+    assert_eq!(kinds().len(), 2);
+    assert!(db.check().unwrap().is_empty());
+}
+
+#[test]
+fn readers_can_not_make_the_tuner_change_the_database() {
+    let db = mem();
+    q(&db, "UNWIND range(0, 4999) AS i CREATE (:P {age: i % 1000})");
+    let ask = |read_only| for _ in 0..3 {
+        db.run("MATCH (p:P) WHERE p.age = 7 RETURN count(p)", Default::default(), &Opts { read_only, ..Default::default() }).unwrap();
+    };
+    ask(true);
+    assert!(db.auto_tune(&Opts::default()).unwrap().is_empty());
+    assert_eq!(db.advice().len(), 1); // but the advice is there for whoever may act on it
+    ask(false);
+    assert_eq!(db.auto_tune(&Opts::default()).unwrap()[0]["kept"], json!(true));
+}
+
+#[test]
+fn averages_of_big_numbers_and_lists_with_gaps() {
+    let db = mem();
+    let one = |q: &str| db.query(q, J::Null).unwrap().rows[0][0].clone();
+    assert_eq!(one("UNWIND [9000000000000000000, 9000000000000000000] AS x RETURN avg(x)"), json!(9e18));
+    assert!(db.query("UNWIND [9000000000000000000, 9000000000000000000] AS x RETURN sum(x)", J::Null).is_err());
+    assert_eq!(one("UNWIND [9000000000000000000, 9000000000000000000, -9000000000000000000] AS x RETURN sum(x)"), json!(9000000000000000000i64));
+    assert_eq!((one("RETURN [1, null] = [1, null]"), one("RETURN [1, null] = [2, null]"), one("RETURN [1, 2] = [1, 2.0]")), (J::Null, json!(false), json!(true)));
+}
+
+#[test]
+fn a_write_that_waited_too_long_is_not_carried_out() {
+    let db = std::sync::Arc::new(mem());
+    let d = db.clone();
+    let hog = std::thread::spawn(move || d.run("UNWIND range(1, 100000) AS i CREATE (:X {i: i})", Default::default(), &Opts { timeout: std::time::Duration::from_secs(20), ..Default::default() }));
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let e = db.run("CREATE (:Late)", Default::default(), &Opts { timeout: std::time::Duration::from_millis(1), ..Default::default() });
+    hog.join().unwrap().unwrap();
+    assert_eq!(e.unwrap_err().code, "timeout");
+    assert_eq!(q(&db, "MATCH (l:Late) RETURN count(l)")[0][0], json!(0));
+}
+
+#[test]
+fn a_read_stops_when_its_client_is_gone() {
+    let db = mem();
+    q(&db, "UNWIND range(0, 2999) AS i CREATE (:P {age: i})");
+    let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opts = Opts { cancel: Some(gone.clone()), ..Default::default() };
+    let t = std::time::Instant::now();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        gone.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let e = db.run("MATCH (a:P), (b:P), (c:P) RETURN count(*)", Default::default(), &opts).unwrap_err();
+    assert_eq!(e.code, "cancelled");
+    assert!(t.elapsed().as_secs() < 5);
+}

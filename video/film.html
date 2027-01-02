@@ -1,62 +1,52 @@
 <!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>hopdb film</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=block">
 <style>
-*{box-sizing:border-box}body{margin:0;width:1080px;height:1350px;overflow:hidden;position:relative;background:#fff;color:#16181d;font:400 36px/1.35 'IBM Plex Sans',sans-serif}
-.s{position:absolute;inset:0;padding:84px 72px;overflow:hidden;background:#fff}
-.dark{background:#111214;color:#e8eaed}.a{position:absolute}.soft{color:#6d7380}.dark .soft{color:#a3a9b4}
-h1,h2{margin:0;text-wrap:balance;font-weight:400;letter-spacing:-.035em}h1{font-size:112px;line-height:1.04}h1 span{color:#6d7380}h2{font-size:78px;line-height:1.06}
-pre,code,.m{font-family:'IBM Plex Mono',monospace;font-variant-ligatures:none;margin:0}
-.con{background:#111214;color:#e8eaed;border:1px solid #2a2d33;overflow:hidden}.con>div{position:absolute;left:0;right:0}
-.op{height:122px;border-bottom:1px solid #2a2d33;padding-top:15px}.op div{display:flex;justify-content:space-between;font-size:33px;white-space:nowrap}.op code{font-size:27px;color:#a3a9b4;margin-left:14px}.op i{display:block;height:16px;margin-top:18px;background:#78a9ff}
-.big{font-size:130px;font-weight:400;letter-spacing:-.05em;line-height:1.1}
-.box{border:1px solid #d6dae0}.bar{height:56px;margin-top:14px}
-#sq{margin-top:64px;display:grid;grid-template-columns:repeat(20,1fr);gap:9px}#sq i{aspect-ratio:1;background:#42be65}
-.tl{display:grid;grid-template-columns:400px 200px 1fr}.tl span{font-size:31px;display:block;margin-top:6px}
-.ln{font-size:88px;line-height:1.16;letter-spacing:-.035em;padding-left:30px;border-left:6px solid transparent}
+*{box-sizing:border-box}body{margin:0;width:1080px;height:1350px;overflow:hidden;position:relative;background:#fcfcfb;color:#0c0d0e;font:400 38px/1.35 Geist,sans-serif}
+.s{position:absolute;inset:0;padding:84px 72px;overflow:hidden;background:#fcfcfb}.dark{background:#0b0c0d;color:#eceef0}.a{position:absolute}.soft{color:#5b6066}.dark .soft{color:#a7abb1}
+h1,h2{margin:0;text-wrap:balance;font-weight:400;letter-spacing:-.045em}h1{font-size:118px;line-height:1.02}h2{font-size:84px;line-height:1.05}p{margin:0}
+pre,code,.m{font-family:'Geist Mono',monospace;font-variant-ligatures:none;margin:0}.k{color:#1259d3}.g{color:#0a7a3b}.n{color:#9a4a00}.dark .k{color:#7fb2ff}.dark .g{color:#7fd6a0}.dark .n{color:#f0b27a}
+.box{border:2px solid #e3e3e0;background:#fff}.lane{display:flex;justify-content:space-between;align-items:baseline}.lane b{font:400 108px/1 'Geist Mono',monospace;letter-spacing:-.06em}.bar{height:38px;background:#f0f0ee;margin-top:20px}.bar i{display:block;height:100%;background:#a9adb2}
+.op{height:116px;border-bottom:2px solid #24272a;padding-top:12px}.op:last-child{border:0}.op div{display:flex;justify-content:space-between;font-size:36px;white-space:nowrap}.op code{font-size:29px;color:#a7abb1;margin-left:16px}.op i{display:block;height:12px;margin-top:17px;background:#6ea8ff}
+#sq{margin-top:56px;display:grid;grid-template-columns:repeat(10,1fr);gap:9px}#sq i{aspect-ratio:2;background:#1fa855}
+.big{font-size:124px;letter-spacing:-.06em;line-height:1.1}.logo{display:flex;align-items:center;font-weight:600;letter-spacing:-.045em;line-height:1}
+#card{display:none}body.card{width:1200px;height:630px}body.card .s{display:none}body.card #card{display:block}#card{position:absolute;inset:0;padding:58px 64px;background:#fcfcfb}#card h1{font-size:92px;width:600px;margin-top:64px}#card .box{position:absolute;right:64px;top:152px;width:452px;padding:30px 32px 34px}#card .lane{font-size:25px;color:#5b6066}#card .lane b{font-size:58px;color:#0c0d0e}#card .bar{height:18px;margin:12px 0 34px}
 </style>
 <body>
-<div class="s" id="s1">
- <h1 class="a" id="h1" style="left:72px;top:92px;width:950px">The database <span>that speeds itself up</span></h1>
- <h2 class="a" id="q2" style="left:72px;top:92px">Who should Edsger follow?</h2>
- <div class="con a" id="con" style="left:72px;width:936px;height:1040px"><div style="top:0;height:62px;border-bottom:1px solid #2a2d33;padding:12px 26px;font-size:26px;color:#a3a9b4;display:flex;align-items:center;gap:14px"><i style="width:14px;height:14px;background:#42be65"></i>Live console</div>
-  <div style="top:62px;height:216px;border-bottom:1px solid #2a2d33;padding:22px 26px"><pre id="card" style="font-size:26px;line-height:1.62"></pre></div>
-  <div style="top:279px;height:696px"><canvas id="cv" width="936" height="696"></canvas></div>
-  <div class="m" id="st" style="bottom:0;height:64px;background:#0043ce;color:#fff;font-size:27px;padding:12px 26px"></div></div></div>
-<div class="s dark" id="s3"><h2>Every step, timed</h2><p style="margin:16px 0 22px" class="soft" id="tr"></p><div id="ops"></div></div>
-<div class="s" id="s4"><h2>It builds the index you forgot</h2><p class="soft" style="margin:22px 0 0;width:860px">It noticed a slow query, added an index, then timed the query again.</p>
- <pre class="a box" id="ix" style="left:72px;right:72px;top:400px;height:84px;font-size:32px;padding:18px 26px;background:#f6f7f9"></pre>
- <div class="a" style="left:72px;right:72px;top:548px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span>Before</span><span class="m big" id="b0"></span></div><div class="bar" style="background:#6d7380" id="b0i"></div></div>
- <div class="a" style="left:72px;right:72px;top:850px" id="aft"><div style="display:flex;justify-content:space-between;align-items:baseline"><span>After</span><span class="m big" id="b1"></span></div><div class="bar" style="background:#e8ebef"><div style="height:56px;background:#0f62fe" id="b1i"></div></div></div>
- <div class="a" id="ft" style="left:72px;bottom:84px;font-size:44px;font-weight:500;color:#198038"></div></div>
-<div class="s dark" id="s5"><h2>Then we cut the power 100 times, in mid write</h2><p class="soft" style="margin:24px 0 46px">On a simulated disk that loses or tears anything not yet synced. One square is one power cut survived.</p><div id="sq"></div>
- <div class="tl a" style="left:72px;right:72px;top:830px"><div><div class="m big" id="c1"></div><span class="soft">writes confirmed</span></div><div><div class="m big">0</div><span class="soft">lost</span></div><div><div class="m big">0</div><span class="soft">databases damaged</span></div></div></div>
-<div class="s" id="s6"><h2>Call it from your language</h2><div id="langs" style="margin-top:56px"></div><pre class="con a" id="snip" style="left:72px;right:72px;bottom:84px;height:440px;font-size:25px;line-height:1.62;padding:30px"></pre></div>
-<div class="s" id="s7"><div class="a" id="logo" style="left:72px;top:420px;display:flex;align-items:center;gap:44px;font-size:190px;font-weight:600;letter-spacing:-.045em;line-height:1"><svg viewBox="0 0 24 24" width="170" style="color:#0f62fe"><path d="M5 5v14M5 12h14M19 5v14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 2h6v6H2zM16 16h6v6h-6zM9 9h6v6H9z" fill="currentColor"/></svg>hopdb</div>
- <p class="a" style="left:72px;top:670px;font-size:52px;line-height:1.25;margin:0;width:900px;text-wrap:balance" id="tag">Relationships, vectors and keywords in one file, written in Rust</p></div>
+<div class="s" id="s1"><h1 style="width:900px">The database that speeds itself up.</h1>
+ <div class="box a" style="left:72px;right:72px;top:520px;height:750px;padding:38px 42px"><pre id="q" style="font-size:34px;line-height:1.5;height:153px"></pre>
+  <div style="margin-top:28px"><div class="lane"><span class="soft">Before</span><b id="b0"></b></div><div class="bar"><i id="b0i"></i></div></div>
+  <pre id="ix" class="k" style="font-size:32px;height:48px;margin:32px 0 26px"></pre>
+  <div id="aft"><div class="lane"><span class="soft">After</span><b id="b1"></b></div><div class="bar"><i id="b1i" style="background:#1259d3"></i></div></div></div>
+ <p class="a g" id="ft" style="left:72px;top:448px;font-weight:500;font-size:42px"></p></div>
+<div class="s dark" id="s2"><h2>Ask who knows whom</h2><pre class="a" id="ask" style="left:72px;top:206px;font-size:34px;line-height:1.45"></pre><canvas class="a" id="cv" width="936" height="720" style="left:72px;top:490px"></canvas><div class="m a" id="st" style="left:0;right:0;bottom:0;height:94px;background:#1b5fc4;color:#fff;font-size:34px;padding:22px 72px"></div></div>
+<div class="s dark" id="s3"><h2>See where the time went</h2><p style="margin:18px 0 22px" class="soft" id="tr"></p><div id="ops"></div></div>
+<div class="s" id="s5"><h2>Cut the power. Keep the data.</h2><p class="soft" style="margin-top:26px">100 power cuts in the middle of writing, on a simulated disk. One square is one survived.</p><div id="sq"></div>
+ <div class="a" style="left:72px;right:72px;bottom:96px;display:grid;grid-template-columns:420px 1fr 1fr"><div><div class="m big" id="c1"></div><span class="soft">writes confirmed</span></div><div><div class="m big">0</div><span class="soft">lost</span></div><div><div class="m big">0</div><span class="soft">files damaged</span></div></div></div>
+<div class="s dark" id="s6"><h2>Java, TypeScript, Python and Go</h2><pre class="a" id="snip" style="left:72px;top:380px;font-size:46px;line-height:1.6"></pre><pre class="a g" id="sout" style="left:72px;top:760px;font-size:46px;line-height:1.6"></pre></div>
+<div class="s" id="s7"><div class="logo" style="font-size:170px;gap:38px;margin-top:210px"><svg viewBox="0 0 24 24" width="150" style="color:#1259d3"><path d="M5 5v14M5 12h14M19 5v14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 2h6v6H2zM16 16h6v6h-6zM9 9h6v6H9z" fill="currentColor"/></svg>hopdb</div>
+ <h2 style="margin-top:88px">Try it in your browser.</h2><p class="soft" style="margin-top:22px;font-size:44px">Free and open source.<br>Mac, Windows and Linux.</p>
+ <div class="m a" style="left:0;right:0;bottom:0;background:#1259d3;color:#fff;font-size:46px;letter-spacing:-.03em;padding:58px 72px 64px">anamankev.github.io/anamandb</div></div>
+<div id="card"><div class="logo" style="font-size:44px;gap:13px"><svg viewBox="0 0 24 24" width="42" style="color:#1259d3"><path d="M5 5v14M5 12h14M19 5v14" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 2h6v6H2zM16 16h6v6h-6zM9 9h6v6H9z" fill="currentColor"/></svg>hopdb</div><h1>The database that speeds itself up.</h1>
+ <div class="box"><p style="font-size:25px;margin-bottom:30px">Slow query, tuned by itself</p><div class="lane"><span>Before</span><b id="k0"></b></div><div class="bar"><i></i></div><div class="lane"><span>After</span><b id="k1"></b></div><div class="bar" style="margin-bottom:0"><i id="k1i" style="background:#1259d3"></i></div></div>
+ <p class="soft a" style="left:64px;bottom:54px;font-size:27px">Free and open source. Try it in your browser.</p></div>
 <script>
 const D = window.DATA, $ = i => document.getElementById(i);
 /*DRAW*/
 const seg = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a))), out = x => 1 - (1 - x) ** 3, io = x => x < .5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2;
-const time = u => u < 1000 ? u.toFixed(u < 10 ? 1 : 0) + ' µs' : (u / 1000).toFixed(1) + ' ms', num = x => Math.round(x).toLocaleString('en-US');
-const names = new Map(D.names), lay = layout(D.walk, D.found, []), G = { bg: '#111214', ink: '#e8eaed', soft: '#8b919d', line: '#3a3e46', acc: '#78a9ff' };
-$('ops').innerHTML = D.ops.map(o => `<div class="op"><div><span>${o.op}<code></code></span><span class="m">${time(o.us)}</span></div><i></i></div>`).join(''); [...$('ops').querySelectorAll('code')].forEach((c, i) => c.textContent = D.ops[i].detail);
-$('tr').textContent = `${time(D.total)} in total, running inside a web page`; $('sq').innerHTML = '<i></i>'.repeat(100);
-$('langs').innerHTML = Object.keys(D.code).map(l => `<div class="ln">${l}</div>`).join('');
-const CUT = { s3: 11.2, s4: 17.2, s5: 22.8, s6: 29, s7: 35.6 }; window.LENGTH = 40;
-const show = (id, k, dy = 0) => { $(id).style.opacity = k; $(id).style.transform = `translateY(${dy}px)`; };
+const time = u => u < .05 ? '< 0.1 µs' : u < 1000 ? u.toFixed(u < 10 ? 1 : 0) + ' µs' : (u / 1000).toFixed(1) + ' ms', num = x => Math.round(x).toLocaleString('en-US');
+const hl = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/('[^']*'|"[^"]*")|\b(MATCH|WHERE|RETURN|ORDER BY|LIMIT|AND|NOT|DESC|AS|for|in|print)\b|\b(\d+)\b/g, (m, a, b) => `<span class="${a ? 'g' : b ? 'k' : 'n'}">${m}</span>`);
+const names = new Map(D.names), lay = layout(D.walk, D.found, []), G = { bg: '#0b0c0d', ink: '#eceef0', soft: '#868b92', line: '#33373c', acc: '#6ea8ff' }, times = Math.round(D.before / D.after);
+$('q').innerHTML = hl(D.slow.replace(' AND', '\n  AND')); $('b0').textContent = $('k0').textContent = time(D.before); $('b1').textContent = $('k1').textContent = time(D.after); $('b1i').style.width = $('k1i').style.width = D.after / D.before * 100 + '%'; $('ft').textContent = `${times} times faster, so the index stays`;
+$('ask').innerHTML = hl(D.query.replace('(b)-', '(b)\n  -')); $('ops').innerHTML = D.ops.map(o => `<div class="op"><div><span>${o.op}<code></code></span><span class="m">${time(o.us)}</span></div><i></i></div>`).join(''); [...$('ops').querySelectorAll('code')].forEach((c, i) => c.textContent = D.ops[i].detail);
+$('tr').textContent = `${time(D.total)} in total, running inside a web page`; $('sq').innerHTML = '<i></i>'.repeat(100); $('snip').innerHTML = hl(D.code.Python.src); $('sout').textContent = D.code.Python.out;
+const CUT = { s2: 6.6, s3: 12.8, s5: 17.4, s6: 21.6, s7: 25 }; window.LENGTH = 30;
 window.render = t => {
-  for (const [id, c] of Object.entries(CUT)) { const k = io(seg(t, c - .3, c + .3)); $(id).style.transform = `translateY(${(1 - k) * 1360}px)`; $(id).style.visibility = k ? '' : 'hidden'; }
-  const m0 = io(seg(t, 2.6, 3.4)); show('h1', 1 - seg(t, 2.6, 2.85)); const q = out(seg(t, 3, 3.4)); show('q2', q); $('con').style.top = 560 - 334 * m0 + 'px';
-  const intro = t < 3; $('card').style.opacity = $('cv').style.opacity = intro ? 1 - seg(t, 2.5, 2.8) : 1; $('card').textContent = intro ? D.query : D.query.slice(0, Math.round(D.query.length * seg(t, 3.5, 5.2)));
-  const g = $('cv').getContext('2d'); g.clearRect(0, 0, 936, 696); if (intro || t > 5.4 && t < 12) drawGraph(g, 936, 696, lay, id => names.get(id), G, intro ? 99 : (t - 5.4) / 1.05, 23);
-  $('st').textContent = t < 5.4 ? '2,000 people, 15,991 follows' : `${t > 8.2 ? D.found.length + ' people found, ' : ''}${Math.round(D.walk.length * out(seg(t, 5.4, 8.2)))} links walked`;
-  let left = 0; const sum = D.ops.reduce((a, o) => a + o.us, 0); [...$('ops').children].forEach((e, i) => { const k = out(seg(t, 11.7 + i * .3, 12.2 + i * .3)), us = D.ops[i].us; e.style.opacity = k; const b = e.querySelector('i'); b.style.marginLeft = left / sum * 936 * .985 + 'px'; b.style.width = Math.max(5, us / sum * 936 * .985) * k + 'px'; left += us; });
-  $('b0').textContent = time(D.before); $('b0i').style.width = 100 * out(seg(t, 17.5, 18.2)) + '%'; const a = io(seg(t, 19.3, 20.2)); show('aft', seg(t, 18.9, 19.2)); $('b1').textContent = time(D.before * (D.after / D.before) ** a); $('b1i').style.width = 100 * (D.after / D.before) ** a + '%';
-  $('ix').textContent = D.change.slice(0, Math.round(D.change.length * seg(t, 18.1, 18.9)));
-  show('ft', out(seg(t, 20.3, 20.7))); $('ft').textContent = `${Math.round(D.before / D.after)} times faster, so it kept the index`;
-  const n = Math.round(100 * io(seg(t, 23.4, 27))); [...$('sq').children].forEach((e, i) => e.style.opacity = i < n ? 1 : .16); $('c1').textContent = num(D.cuts.slice(0, n).reduce((a, c) => a + c, 0));
-  const L = Object.keys(D.code), w = Math.min(L.length - 1, Math.floor(Math.max(0, t - 29.2) / 1.55)); [...$('langs').children].forEach((e, i) => { e.style.color = i === w ? '#16181d' : '#a3a9b4'; e.style.borderColor = i === w ? '#0f62fe' : 'transparent'; });
-  const u = t - 29.2 - w * 1.55, code = D.code[L[w]]; $('snip').innerHTML = ''; $('snip').append(code.src); if (u > .3) { const o = document.createElement('div'); o.style.cssText = 'position:static;color:#42be65;margin-top:22px'; o.textContent = code.out; $('snip').append(o); }
-  show('logo', out(seg(t, 35.8, 36.3))); show('tag', out(seg(t, 36.2, 36.7)));
+  for (const [id, c] of Object.entries(CUT)) { const k = io(seg(t, c - .25, c + .25)); $(id).style.transform = `translateY(${(1 - k) * 1360}px)`; $(id).style.visibility = k ? '' : 'hidden'; }
+  $('b0i').style.width = 100 * out(seg(t, .2, 1)) + '%'; $('ix').textContent = D.change.slice(0, Math.round(D.change.length * seg(t, 1.5, 2.4))); const a = out(seg(t, 2.7, 3)); $('aft').style.opacity = a; $('b1i').style.width = D.after / D.before * 100 * a + '%'; $('ft').style.opacity = out(seg(t, 3.1, 3.5));
+  if (t > 6 && t < 13.2) { const g = $('cv').getContext('2d'); g.clearRect(0, 0, 936, 720); drawGraph(g, 936, 720, lay, id => names.get(id), G, (t - 7.2) / 1.05, 27); }
+  $('st').textContent = `${Math.round(D.walk.length * out(seg(t, 7.2, 10)))} links followed${t > 10 ? `, ${D.found.length} people to follow` : ''}`;
+  let left = 0; const sum = D.ops.reduce((a, o) => a + o.us, 0); [...$('ops').children].forEach((e, i) => { const k = out(seg(t, 13.1 + i * .14, 13.5 + i * .14)), us = D.ops[i].us, b = e.querySelector('i'); e.style.opacity = k; b.style.marginLeft = left / sum * 936 * .985 + 'px'; b.style.width = Math.max(5, us / sum * 936 * .985) * k + 'px'; left += us; });
+  const n = Math.round(100 * io(seg(t, 17.8, 20.2))); [...$('sq').children].forEach((e, i) => e.style.opacity = i < n ? 1 : .14); $('c1').textContent = num(D.cuts.slice(0, n).reduce((a, c) => a + c, 0));
+  $('sout').style.opacity = out(seg(t, 22.5, 22.9));
 };
 </script></body></html>

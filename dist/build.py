@@ -27,7 +27,7 @@ Mac says the file can't be opened?       xattr -d com.apple.quarantine hopdb
 Windows says it protected your PC?       More info, then Run anyway
 Both appear because this build isn't signed.
 
-hopdb is MIT licensed. LICENSES.txt lists the libraries inside it.
+hopdb is MIT licensed, see LICENSE.txt. LICENSES.txt lists the libraries inside it.
 """
 
 
@@ -47,7 +47,7 @@ if __name__ == "__main__":
     out.mkdir(exist_ok=True)
     for f in out.iterdir():
         f.unlink()
-    texts = {"README.txt": README.format(v=version), "LICENSES.txt": licenses()}
+    texts = {"README.txt": README.format(v=version), "LICENSE.txt": (root / "LICENSE").read_text(), "LICENSES.txt": licenses()}
     listing = []
     for target, (name, system, kind) in TARGETS.items():
         exe = "hopdb.exe" if system == "Windows" else "hopdb"

@@ -21,8 +21,10 @@ fn tools(write: bool) -> J {
     json!(t)
 }
 
-fn call(db: &Db, name: &str, a: &J, write: bool) -> Result<String, String> {
-    let opts = Opts { read_only: !write, max_rows: a["limit"].as_u64().unwrap_or(100).clamp(1, 10_000) as usize, ..Default::default() };
+type Stop<'a> = Option<&'a std::sync::Arc<std::sync::atomic::AtomicBool>>;
+
+fn call(db: &Db, name: &str, a: &J, write: bool, stop: Stop) -> Result<String, String> {
+    let opts = Opts { read_only: !write, cancel: stop.cloned(), max_rows: a["limit"].as_u64().unwrap_or(100).clamp(1, 10_000) as usize, ..Default::default() };
     let e = |e: crate::Error| e.to_string();
     Ok(match name {
         "query" => {
@@ -51,7 +53,7 @@ fn call(db: &Db, name: &str, a: &J, write: bool) -> Result<String, String> {
 }
 
 /// Answer one JSON-RPC message. Notifications get no answer.
-pub fn handle(db: &Db, m: &J, write: bool) -> Option<J> {
+pub fn handle(db: &Db, m: &J, write: bool, stop: Stop) -> Option<J> {
     let id = m.get("id").filter(|i| !i.is_null())?.clone();
     let ok = |r: J| Some(json!({"jsonrpc": "2.0", "id": id, "result": r}));
     let fail = |c: i32, t: String| Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": c, "message": t}}));
@@ -65,7 +67,7 @@ pub fn handle(db: &Db, m: &J, write: bool) -> Option<J> {
         Some("ping") => ok(json!({})),
         Some("tools/list") => ok(json!({"tools": tools(write)})),
         Some("tools/call") => {
-            let (text, bad) = match call(db, p["name"].as_str().unwrap_or(""), &p["arguments"], write) {
+            let (text, bad) = match call(db, p["name"].as_str().unwrap_or(""), &p["arguments"], write, stop) {
                 Ok(t) => (t, false),
                 Err(t) => (t, true),
             };
@@ -85,11 +87,45 @@ pub fn stdio(db: &Db, write: bool) -> std::io::Result<()> {
             continue;
         }
         let r = match serde_json::from_str::<J>(&line) {
-            Ok(m) => handle(db, &m, write),
+            Ok(m) => handle(db, &m, write, None),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}})),
         };
         if let Some(r) = r {
             writeln!(out, "{r}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// Passes messages on to a server that has the database open already, since only one program can.
+pub fn relay(server: &str, token: Option<&str>) -> std::io::Result<()> {
+    use std::io::{BufRead, Error, Read, Write};
+    let server = server.trim_start_matches("http://").trim_end_matches('/');
+    let ask = |line: &str| -> std::io::Result<String> {
+        let mut s = std::net::TcpStream::connect(server)?;
+        let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
+        write!(s, "POST /mcp HTTP/1.0\r\nHost: {server}\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{line}", line.len())?;
+        let mut r = String::new();
+        s.read_to_string(&mut r)?;
+        let (head, body) = r.split_once("\r\n\r\n").ok_or_else(|| Error::other("the server sent no answer"))?;
+        match head.split(' ').nth(1) {
+            Some("200" | "202") => Ok(body.into()),
+            _ => Err(Error::other(format!("the server said: {body}"))),
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let answer = ask(&line).unwrap_or_else(|e| {
+            let id = serde_json::from_str::<J>(&line).map_or(J::Null, |m| m["id"].clone());
+            if id.is_null() { String::new() } else { json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": format!("hopdb at {server}: {e}")}}).to_string() }
+        });
+        if !answer.is_empty() {
+            writeln!(out, "{answer}")?;
             out.flush()?;
         }
     }

@@ -142,3 +142,37 @@ fn random_writes_keep_every_table_in_step() {
     sound(&db);
     assert!(failed > 20, "only {failed} statements rolled back");
 }
+
+/// With several indexes to choose from, the choice is made while the query runs. It must never change the answer.
+#[test]
+fn choosing_between_indexes_never_changes_answers() {
+    let mut r = Rng(31);
+    let (a, b) = (mem(), mem());
+    for p in ["x", "y", "z"] {
+        q(&b, &format!("CREATE INDEX FOR (n:V) ON (n.{p})"));
+    }
+    q(&b, "CREATE INDEX FOR (n:W) ON (n.y)");
+    let vals = ["1", "1.0", "2", "3", "-3", "0.5", "'a'", "'ab'", "true", "null", "[1]", "[1, null]"];
+    for i in 0..400 {
+        let mut v = |skew: u64| vals[(r.n(vals.len() as u64) * r.n(2).max(skew)) as usize];
+        let row = format!("CREATE (:V{} {{x: {}, y: {}, z: {}, i: {i}}})", if i % 3 == 0 { ":W" } else { "" }, v(0), v(1), v(1));
+        q(&a, &row);
+        q(&b, &row);
+    }
+    let mut picks = 0;
+    for _ in 0..1500 {
+        let mut p = || {
+            let (v, w) = (vals[r.n(vals.len() as u64) as usize], vals[r.n(vals.len() as u64) as usize]);
+            let k = ["x", "y", "z"][r.n(3) as usize];
+            match r.n(7) {
+                0 | 1 => format!("n.{k} = {v}"), 2 => format!("n.{k} < {v}"), 3 => format!("n.{k} >= {v}"), 4 => format!("n.{k} IN [{v}, {w}]"), 5 => format!("n.{k} = u"), _ => format!("n.{k} STARTS WITH 'a'"),
+            }
+        };
+        let (one, two, three) = (p(), p(), p());
+        let s = format!("UNWIND [1, 'ab', null, [1], 3] AS u MATCH (n:{}) WHERE {} AND {} AND {} RETURN u, n.i ORDER BY n.i, toString(size(labels(n))), u", ["V", "V:W"][r.n(2) as usize], one, two, three);
+        let (x, y) = (a.query(&s, J::Null).unwrap(), b.query(&s, J::Null).unwrap());
+        assert_eq!(x.rows, y.rows, "{s}");
+        picks += y.trace.ops.iter().any(|o| o.0.name == "IndexPick") as u32;
+    }
+    assert!(picks > 1000, "{picks}");
+}

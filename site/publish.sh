@@ -3,12 +3,12 @@
 # Run dist/build.py (the downloads) and site/build.py first.
 set -e
 cd "$(dirname "$0")"
-for f in hopdb.wasm downloads/SHA256SUMS; do [ -f "$f" ] || { echo "site/$f is missing: build first"; exit 1; }; done
+for f in hopdb.wasm card.png downloads/SHA256SUMS; do [ -f "$f" ] || { echo "site/$f is missing: build first"; exit 1; }; done
 (cd downloads && sha256sum -c --quiet SHA256SUMS)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/downloads"
-cp index.html style.css app.js worker.js hopdb.wasm "$tmp"
+cp index.html card.png style.css app.js worker.js hopdb.wasm "$tmp"
 cp downloads/SHA256SUMS downloads/hopdb-* "$tmp/downloads"
 touch "$tmp/.nojekyll" # serve the files as they are
 export GIT_INDEX_FILE="$tmp.index"

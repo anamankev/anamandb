@@ -20,6 +20,8 @@ pub struct Index {
     pub label: u32,
     pub prop: String,
     pub kind: Kind,
+    /// made by the tuner, and nobody has asked for it since
+    pub auto: bool,
 }
 
 /// Names, index definitions and counts. Stored in the same transaction as the data it describes.
@@ -59,6 +61,7 @@ impl Cat {
                     Some("text") => Kind::Text,
                     k => Kind::Range { unique: k == Some("unique") },
                 },
+                auto: i["auto"] == true,
             }).collect(),
         })
     }
@@ -69,7 +72,7 @@ impl Cat {
                 Kind::Text => ("text", 0),
                 Kind::Range { unique } => (if unique { "unique" } else { "range" }, 0),
             };
-            json!({"id": i.id, "label": i.label, "prop": i.prop, "kind": k, "dim": d})
+            json!({"id": i.id, "label": i.label, "prop": i.prop, "kind": k, "dim": d, "auto": i.auto})
         }).collect();
         let j = json!({"version": self.version, "schema": self.schema, "next_node": self.next_node, "next_edge": self.next_edge,
             "next_index": self.next_index, "labels": self.labels, "types": self.types, "label_n": self.label_n,
@@ -450,13 +453,23 @@ impl Writer<'_, '_> {
         self.put_node(id, Some(&old), None)
     }
 
-    pub fn create_index(&mut self, label: &str, prop: &str, kind: Kind) -> Res<()> {
+    pub fn create_index(&mut self, label: &str, prop: &str, kind: Kind, auto: bool) -> Res<()> {
         let l = self.label(label)?;
         let same = |k: &Kind| std::mem::discriminant(k) == std::mem::discriminant(&kind);
-        if self.cat.index(l, prop, same).is_some() {
-            return Err(Error::new("conflict", format!("{label}.{prop} already has this kind of index")));
+        if let Some(old) = self.cat.indexes.iter_mut().find(|i| i.label == l && i.prop == prop && same(&i.kind)) {
+            match (&old.kind, &kind) {
+                _ if auto => return Err(Error::new("conflict", format!("{label}.{prop} already has an index"))),
+                (a, b) if a == b && old.auto => {
+                    old.auto = false; // the tuner got there first: from now on it belongs to whoever asked
+                    return Ok(());
+                }
+                // a unique index does all a plain one does, so it takes its place
+                (Kind::Range { unique: false }, Kind::Range { unique: true }) => drop(self.drop_index(label, prop, &kind)?),
+                (Kind::Range { unique: true }, _) => return Err(Error::new("conflict", format!("{label}.{prop} already has a unique index, which also does what a plain one does"))),
+                _ => return Err(Error::new("conflict", format!("{label}.{prop} already has this kind of index"))),
+            }
         }
-        let ix = Index { id: self.cat.next_index, label: l, prop: prop.into(), kind };
+        let ix = Index { id: self.cat.next_index, label: l, prop: prop.into(), kind, auto };
         self.cat.next_index += 1;
         self.cat.schema += 1;
         let mut ids = vec![];
@@ -494,6 +507,30 @@ impl Writer<'_, '_> {
         }
         Ok(gone.len() as u64)
     }
+}
+
+/// How many rows an index holds per value, from its first few values.
+pub fn per_key(kv: &Kv, ix: u32, rows: u64) -> Res<f64> {
+    let base = ix.to_be_bytes();
+    let end = kv::after(&base);
+    let (mut at, mut keys, mut seen) = (Some(base.to_vec()), 0u64, 0u64);
+    while let Some(from) = at.take().filter(|_| keys < 8) {
+        let mut key: Option<Vec<u8>> = None;
+        let mut n = 0;
+        kv.range(kv::IDX, &from, end.as_deref(), &mut |k, _| {
+            let v = &k[..k.len() - 8];
+            if key.get_or_insert_with(|| v.to_vec()) != v {
+                return Ok(false);
+            }
+            n += 1;
+            Ok(n < 256)
+        })?;
+        let Some(k) = key else { return Ok(rows as f64 / keys.max(1) as f64) }; // that was all of them
+        keys += 1;
+        seen += n;
+        at = kv::after(&k);
+    }
+    Ok(seen as f64 / keys.max(1) as f64)
 }
 
 /// Cross-check every table against every other one. Returns the problems found.

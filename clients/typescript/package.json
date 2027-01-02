@@ -1,6 +1,6 @@
 {
   "name": "hopdb",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Client for hopdb, the database that speeds itself up",
   "type": "module",
   "engines": { "node": ">=22" },

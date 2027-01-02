@@ -11,6 +11,7 @@ use serde_json::{json, Value as J};
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as At};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -47,14 +48,14 @@ pub struct Stats {
     /// edges in the order they were walked: (operator, from, edge, to, type)
     pub walk: RefCell<Vec<(usize, u64, u64, u64, u32)>>,
     pub walked: Cell<u64>,
-    held: Cell<usize>,
+    held: Held,
     spun: Cell<usize>,
 }
 impl Stats {
     pub fn new(n: usize, kv: &Kv) -> Self {
         Stats {
             ops: (0..n).map(|_| OpStat::default()).collect(), cur: Cell::new(0), mark: Cell::new(Instant::now()), last: Cell::new((kv.reads.gets.get(), kv.reads.seeks.get(), kv.reads.rows.get())),
-            walk: RefCell::new(vec![]), walked: Cell::new(0), held: Cell::new(0), spun: Cell::new(0),
+            walk: RefCell::new(vec![]), walked: Cell::new(0), held: Held(Cell::new(0)), spun: Cell::new(0),
         }
     }
     /// Charge time and reads since the last switch to the running operator, then change operator.
@@ -70,6 +71,15 @@ impl Stats {
         self.cur.replace(to)
     }
 }
+/// What one query holds in memory. Counted for all queries together too, and given back when it ends.
+struct Held(Cell<usize>);
+static ALL_HELD: AtomicUsize = AtomicUsize::new(0);
+const MOST_HELD: usize = 20_000_000;
+impl Drop for Held {
+    fn drop(&mut self) {
+        ALL_HELD.fetch_sub(self.0.get(), At::Relaxed);
+    }
+}
 fn add(c: &Cell<u64>, n: u64) {
     c.set(c.get() + n)
 }
@@ -78,6 +88,8 @@ pub struct Limits {
     pub deadline: Instant,
     /// rows an operator may hold in memory (sort, group, collect)
     pub held: usize,
+    /// set when nobody is waiting for the answer any more
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 pub struct Ctx<'a, 't> {
@@ -117,6 +129,8 @@ impl Batch {
     }
 }
 
+/// Index keys from the first up to, but not including, the second.
+type Span = (Vec<u8>, Option<Vec<u8>>);
 type Sink<'s> = &'s mut dyn FnMut(Batch) -> Res<bool>;
 
 /// Buffers an operator's output and hands full batches downstream. The first batches are small,
@@ -172,6 +186,9 @@ impl<'a, 't> Ctx<'a, 't> {
         if Instant::now() > self.lim.deadline {
             return Err(Error::new("timeout", "the query ran past its time limit".into()));
         }
+        if self.lim.cancel.as_ref().is_some_and(|c| c.load(At::Relaxed)) {
+            return Err(Error::new("cancelled", "the client went away".into()));
+        }
         Ok(())
     }
     /// Count small steps, looking at the clock now and then.
@@ -188,8 +205,13 @@ impl<'a, 't> Ctx<'a, 't> {
         if bytes >= 65536 || items >= 1024 { self.hold(bytes / 16 + items) } else { Ok(()) }
     }
     pub fn hold(&self, n: usize) -> Res<()> {
-        self.st.held.set(self.st.held.get() + n);
-        if self.st.held.get() > self.lim.held {
+        let held = &self.st.held.0;
+        held.set(held.get() + n);
+        // small queries carry on, whatever the big ones are doing
+        if ALL_HELD.fetch_add(n, At::Relaxed) + n > MOST_HELD && held.get() > 500_000 {
+            return Err(Error::new("too_large", "the running queries hold too much in memory together: try again, add a LIMIT or aggregate earlier".into()));
+        }
+        if held.get() > self.lim.held {
             return Err(Error::new("too_large", format!("the query needs to hold more than {} values in memory: add a LIMIT or aggregate earlier", self.lim.held)));
         }
         Ok(())
@@ -216,6 +238,108 @@ impl<'a, 't> Ctx<'a, 't> {
         add(&st.rows_out, o.n);
         self.st.switch(self.kv, prev);
         r
+    }
+
+    /// The stretches of an index that hold what this step looks for. None when the index can't hold the
+    /// value asked for: then the whole label is read and the filter decides.
+    fn spans(&self, k: &OpKind, r: &[Value]) -> Res<Option<Vec<Span>>> {
+        match k {
+            OpKind::IndexSeek { index, key, many, .. } => {
+                let mut vals = match self.eval(key, r)? {
+                    Value::List(l) if *many => l.to_vec(),
+                    Value::Null => return Ok(Some(vec![])),
+                    _ if *many => return Err("IN needs a list on its right side".into()),
+                    v => vec![v],
+                };
+                vals.retain(|v| !v.is_null());
+                vals.sort_by(Value::order);
+                vals.dedup_by(|a, b| a.order(b) == Ordering::Equal);
+                Ok(vals.iter().map(|v| {
+                    let k = [&index.to_be_bytes()[..], &index_key(v)?].concat();
+                    let end = kv::after(&k);
+                    Some((k, end))
+                }).collect())
+            }
+            OpKind::IndexRange { index, lo, hi, prefix, .. } => {
+                let id = index.to_be_bytes();
+                let mut kind = None;
+                let mut unheld = false;
+                let mut bound = |e: &Ex| -> Res<Option<Vec<u8>>> {
+                    let v = self.eval(e, r)?;
+                    let Some(k) = index_key(&v) else {
+                        unheld |= !v.is_null(); // lists have an order, but this index doesn't hold them
+                        return Ok(None);
+                    };
+                    let same = *kind.get_or_insert(k[0]) == k[0];
+                    Ok(same.then(|| [&id[..], &k].concat()))
+                };
+                let (mut a, mut z) = (None, None);
+                let mut never = false;
+                if let Some((e, incl)) = lo {
+                    match bound(e)? {
+                        Some(k) => a = if *incl { Some(k) } else { kv::after(&k) },
+                        None => never = true,
+                    }
+                }
+                if let Some((e, incl)) = hi {
+                    match bound(e)? {
+                        Some(k) => z = if *incl { kv::after(&k) } else { Some(k) },
+                        None => never = true,
+                    }
+                }
+                if let Some(e) = prefix {
+                    match bound(e)? {
+                        Some(mut k) if k[4] == index_key(&Value::str("")).unwrap()[0] => {
+                            k.truncate(k.len() - 2);
+                            z = z.min(kv::after(&k)).or_else(|| kv::after(&k));
+                            a = a.max(Some(k));
+                        }
+                        _ => never = true,
+                    }
+                }
+                if unheld {
+                    return Ok(None);
+                }
+                let Some(kind) = kind.filter(|_| !never) else { return Ok(Some(vec![])) };
+                let base = [&id[..], &[kind]].concat();
+                let end = z.or_else(|| kv::after(&base));
+                Ok(Some(vec![(a.unwrap_or(base), end)]))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// How many entries these stretches hold, looking no further than `cap`. Each stretch costs a seek, so it counts as one.
+    fn entries(&self, s: &[Span], cap: u64) -> Res<u64> {
+        let mut n = 0;
+        for (a, z) in s {
+            n += 1;
+            if n < cap {
+                self.kv.range(kv::IDX, a, z.as_deref(), &mut |_, _| {
+                    n += 1;
+                    Ok(n < cap)
+                })?;
+            }
+            if n >= cap {
+                return Ok(cap);
+            }
+        }
+        Ok(n)
+    }
+
+    fn read_index(&self, spans: Option<Vec<Span>>, label: u32, r: &[Value], slot: usize, o: &mut Out) -> Res<bool> {
+        let Some(spans) = spans else { return self.scan_label(label, r, slot, o) };
+        let mut go = true;
+        for (a, z) in spans {
+            self.kv.range(kv::IDX, &a, z.as_deref(), &mut |k, _| {
+                go = o.row(r, |x| x[slot] = Value::Node(graph::tail(k)))?;
+                Ok(go)
+            })?;
+            if !go {
+                break;
+            }
+        }
+        Ok(go)
     }
 
     fn step(&self, op: &Op, st: &OpStat, b: Batch, o: &mut Out) -> Res<bool> {
@@ -254,94 +378,46 @@ impl<'a, 't> Ctx<'a, 't> {
                     }
                 }
             }
-            OpKind::IndexSeek { slot, index, label, key, many } => {
+            OpKind::IndexSeek { slot, label, .. } | OpKind::IndexRange { slot, label, .. } => {
                 for i in 0..b.n {
                     let r = b.row(i);
-                    let v = self.eval(key, r)?;
-                    let mut vals = match v {
-                        Value::List(l) if *many => l.to_vec(),
-                        Value::Null => continue,
-                        _ if *many => return Err("IN needs a list on its right side".into()),
-                        v => vec![v],
-                    };
-                    vals.retain(|v| !v.is_null());
-                    vals.sort_by(Value::order);
-                    vals.dedup_by(|a, b| a.order(b) == Ordering::Equal);
-                    if vals.iter().any(|v| index_key(v).is_none()) {
-                        if !self.scan_label(*label, r, *slot, o)? {
-                            return Ok(false);
-                        }
-                        continue;
-                    }
-                    for v in vals {
-                        let mut k = index.to_be_bytes().to_vec();
-                        k.extend(index_key(&v).unwrap());
-                        self.kv.prefix(kv::IDX, &k, &mut |k, _| {
-                            go = o.row(r, |x| x[*slot] = Value::Node(graph::tail(k)))?;
-                            Ok(go)
-                        })?;
-                        if !go {
-                            return Ok(false);
-                        }
+                    let spans = self.spans(&op.kind, r)?;
+                    if !self.read_index(spans, *label, r, *slot, o)? {
+                        return Ok(false);
                     }
                 }
             }
-            OpKind::IndexRange { slot, index, label, lo, hi, prefix } => {
+            OpKind::IndexPick { slot, label, from } => {
+                let mut used = vec![0u64; from.len()];
                 for i in 0..b.n {
                     let r = b.row(i);
-                    let id = index.to_be_bytes();
-                    let mut kind = None;
-                    let mut unheld = false;
-                    let mut bound = |e: &Ex| -> Res<Option<Vec<u8>>> {
-                        let v = self.eval(e, r)?;
-                        let Some(k) = index_key(&v) else {
-                            unheld |= !v.is_null();
-                            return Ok(None);
-                        };
-                        let same = *kind.get_or_insert(k[0]) == k[0];
-                        Ok(same.then(|| [&id[..], &k].concat()))
-                    };
-                    let (mut a, mut z) = (None, None);
-                    let mut never = false;
-                    if let Some((e, incl)) = lo {
-                        match bound(e)? {
-                            Some(k) => a = if *incl { Some(k) } else { kv::after(&k) },
-                            None => never = true,
-                        }
-                    }
-                    if let Some((e, incl)) = hi {
-                        match bound(e)? {
-                            Some(k) => z = if *incl { kv::after(&k) } else { Some(k) },
-                            None => never = true,
-                        }
-                    }
-                    if let Some(e) = prefix {
-                        match bound(e)? {
-                            Some(mut k) if k[4] == index_key(&Value::str("")).unwrap()[0] => {
-                                k.truncate(k.len() - 2);
-                                z = z.min(kv::after(&k)).or_else(|| kv::after(&k));
-                                a = a.max(Some(k));
+                    let mut all = from.iter().map(|k| self.spans(k, r)).collect::<Res<Vec<_>>>()?;
+                    // Count entries in every index, a few at first and then more, until one runs out: that one is the smallest.
+                    let (mut cap, mut pick) = (32, None);
+                    while pick.is_none() && all.iter().any(Option::is_some) {
+                        self.tick()?;
+                        let mut best = cap;
+                        for (j, s) in all.iter().enumerate() {
+                            let Some(s) = s else { continue };
+                            let n = self.entries(s, best)?;
+                            if n < best {
+                                (best, pick) = (n, Some(j));
                             }
-                            _ => never = true,
                         }
+                        cap *= 4;
                     }
-                    if unheld {
-                        // lists have an order, but this index doesn't hold them: read everything, the filter decides
-                        if !self.scan_label(*label, r, *slot, o)? {
-                            return Ok(false);
-                        }
-                        continue;
-                    }
-                    let Some(kind) = kind.filter(|_| !never) else { continue };
-                    let base = [&id[..], &[kind]].concat();
-                    let a = a.unwrap_or_else(|| base.clone());
-                    let z = z.or_else(|| kv::after(&base));
-                    self.kv.range(kv::IDX, &a, z.as_deref(), &mut |k, _| {
-                        go = o.row(r, |x| x[*slot] = Value::Node(graph::tail(k)))?;
-                        Ok(go)
-                    })?;
-                    if !go {
+                    let spans = pick.and_then(|j| {
+                        used[j] += 1;
+                        all[j].take()
+                    });
+                    if !self.read_index(spans, *label, r, *slot, o)? {
                         return Ok(false);
+                    }
+                }
+                if let Some(j) = (0..from.len()).max_by_key(|j| used[*j]).filter(|j| used[*j] > 0) {
+                    if let OpKind::IndexSeek { index, .. } | OpKind::IndexRange { index, .. } = &from[j] {
+                        let name = self.cat.indexes.iter().find(|x| x.id == *index).map_or("", |x| &x.prop);
+                        *st.note.borrow_mut() = format!("used {name}, the fewest matches");
                     }
                 }
             }
@@ -1285,7 +1361,7 @@ impl<'a, 't> Ctx<'a, 't> {
 fn width(o: &Op) -> usize {
     match &o.kind {
         OpKind::AllNodes { slot } | OpKind::LabelScan { slot, .. } | OpKind::NodeById { slot, .. } | OpKind::IndexSeek { slot, .. }
-        | OpKind::IndexRange { slot, .. } | OpKind::Path { slot, .. } | OpKind::Unwind { slot, .. } => slot + 1,
+        | OpKind::IndexRange { slot, .. } | OpKind::IndexPick { slot, .. } | OpKind::Path { slot, .. } | OpKind::Unwind { slot, .. } => slot + 1,
         OpKind::Expand { rel, to, .. } | OpKind::VarExpand { rel, to, .. } | OpKind::Shortest { rel, to, .. } => rel.max(to) + 1,
         _ => 0,
     }
@@ -1367,7 +1443,7 @@ struct Acc {
     seen: Option<HashSet<Vec<u8>>>,
     n: u64,
     sum: f64,
-    int: Option<i64>,
+    int: Option<i128>,
     sq: f64,
     best: Value,
     list: Vec<Value>,
@@ -1395,7 +1471,7 @@ impl Acc {
             1 | 2 | 6 => {
                 let x = v.num().ok_or_else(|| format!("can't add up a {}", v.kind()))?;
                 self.int = match (self.int, &v) {
-                    (Some(a), Value::Int(b)) => Some(a.checked_add(*b).ok_or("integer overflow in sum()")?),
+                    (Some(a), Value::Int(b)) => Some(a + *b as i128),
                     _ => None,
                 };
                 // Welford, so stdev stays accurate
@@ -1415,8 +1491,11 @@ impl Acc {
     fn done(self) -> Res<Value> {
         Ok(match self.kind {
             0 => Value::Int(self.n as i64),
-            1 => self.int.map_or(Value::Float(self.sum), Value::Int),
-            2 => if self.n == 0 { Value::Null } else { Value::Float(self.sum / self.n as f64) },
+            1 => match self.int {
+                Some(i) => Value::Int(i64::try_from(i).map_err(|_| "integer overflow in sum()")?),
+                None => Value::Float(self.sum),
+            },
+            2 => if self.n == 0 { Value::Null } else { Value::Float(self.int.map_or(self.sum, |i| i as f64) / self.n as f64) },
             3 | 4 => self.best,
             5 => Value::list(self.list),
             _ => Value::Float(if self.n < 2 { 0.0 } else { (self.sq / (self.n as f64 - 1.0)).sqrt() }),

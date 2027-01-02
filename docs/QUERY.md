@@ -28,6 +28,8 @@ DROP INDEX FOR (n:Person) ON (n.age)             // also DROP TEXT INDEX and DRO
 SHOW INDEXES
 ```
 
+`IF NOT EXISTS` after `INDEX` makes it fine to run twice. A unique index takes the place of a plain one on the same property. When several indexes could answer a query, each run reads the one with the fewest matches, shown as `IndexPick` in the trace. Indexes speed up filters joined by `AND`. Sorting, `OR` and `max()` still read every row that matches.
+
 ## Procedures
 
 | Call | Yields |
@@ -48,6 +50,10 @@ Aggregates: `count sum avg min max collect stdev`, each with `DISTINCT`.
 
 Functions: `id labels type startNode endNode properties keys degree size length nodes relationships head last tail reverse range toInteger toFloat toBoolean toString toLower toUpper trim split replace substring abs ceil floor round sqrt log exp sign timestamp similarity coalesce`.
 
+## Not supported
+
+`FOREACH`, `LOAD CSV`, `CALL { .. }` subqueries, `COUNT { .. }`, pattern comprehensions, `reduce`, map projections, regular expressions (`=~`), dates and points, several databases, and users or roles. Store times as numbers, such as `timestamp()`. Each of these gives an error, never a wrong answer.
+
 ## Import
 
 `hopdb import FILE.jsonl` reads one object per line, nodes before the edges that use them:
@@ -56,3 +62,5 @@ Functions: `id labels type startNode endNode properties keys degree size length 
 {"label": "Person", "props": {"id": 1, "name": "Ada"}}
 {"type": "FOLLOWS", "from": ["Person", "id", 1], "to": ["Person", "id", 2], "props": {"since": 2020}}
 ```
+
+All of the file is checked before anything is loaded. `--update` changes nodes and links that are there already instead of adding them again. It needs a unique index on each label, so it can tell which node is which.

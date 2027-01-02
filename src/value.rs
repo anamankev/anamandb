@@ -98,6 +98,11 @@ impl Value {
         if self.is_null() || o.is_null() {
             return None;
         }
+        if let (List(a), List(b)) = (self, o) {
+            // a missing value inside makes the answer unknown, unless something else already differs
+            let same: Vec<_> = a.iter().zip(b.iter()).map(|(x, y)| x.equals(y)).collect();
+            return if a.len() != b.len() || same.contains(&Some(false)) { Some(false) } else if same.contains(&None) { None } else { Some(true) };
+        }
         Some(self.compare(o) == Some(Ordering::Equal))
     }
     /// Hash key for grouping. 1 and 1.0 group together, as they compare equal.

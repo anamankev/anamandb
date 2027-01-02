@@ -14,7 +14,7 @@ function layout(walk, found, path) {
 function drawGraph(g, W, H, lay, name, C, k, font) { // k: how many hops to show, counting up
   const { cols, links, key, path } = lay, pos = new Map(), px = font / 12, x0 = 26 * px, top = 44 * px, bottom = 18 * px, tail = 120 * px;
   const step = cols.length > 1 ? (W - x0 - tail) / (cols.length - 1) : 0;
-  g.font = `500 ${font}px 'IBM Plex Sans', sans-serif`; g.textBaseline = 'middle'; g.lineWidth = px;
+  g.font = `500 ${font}px Geist, sans-serif`; g.textBaseline = 'middle'; g.lineWidth = px;
   cols.forEach((c, i) => {
     const x = x0 + i * step, ids = [...c.ids]; if (c.ids.length > 6) { const s = ids.filter(d => key.has(d)), r = ids.filter(d => !key.has(d)); ids.length = 0; const every = Math.max(1, Math.floor(c.ids.length / Math.max(1, s.length))); for (let j = 0; s.length || r.length; j++) ids.push((j % every === Math.floor(every / 2) && s.length ? s : r.length ? r : s).shift()); }
     ids.forEach((id, j) => pos.set(id, [x, top + (H - top - bottom) * (j + .5) / ids.length, i]));

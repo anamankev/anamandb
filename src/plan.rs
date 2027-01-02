@@ -1,6 +1,6 @@
 //! Turns clauses into stages. A stage is a pipeline of operators ending in a sink. MATCH picks
 //! its starting point and expansion order from the counts in the catalog.
-use crate::graph::{Cat, Dir, Kind};
+use crate::graph::{Cat, Dir, Index, Kind};
 use crate::parse::*;
 use crate::value::Value;
 use crate::Res;
@@ -14,6 +14,8 @@ pub enum OpKind {
     /// `many`: the expression is a list of values. Falls back to a label scan for values an index can't hold.
     IndexSeek { slot: usize, index: u32, label: u32, key: Ex, many: bool },
     IndexRange { slot: usize, index: u32, label: u32, lo: Option<(Ex, bool)>, hi: Option<(Ex, bool)>, prefix: Option<Ex> },
+    /// Several of the two above could do it. Each run reads the one with the fewest matches.
+    IndexPick { slot: usize, label: u32, from: Vec<OpKind> },
     Expand { from: usize, rel: usize, to: usize, into: bool, dir: Dir, types: Option<Vec<u32>> },
     VarExpand { rev: bool, from: usize, rel: usize, to: usize, into: bool, dir: Dir, types: Option<Vec<u32>>, min: u32, max: u32, props: Option<Ex>, prune: bool },
     Shortest { from: usize, rel: usize, to: usize, dir: Dir, types: Option<Vec<u32>>, min: u32, max: u32, props: Option<Ex> },
@@ -128,6 +130,8 @@ struct C<'a> {
     nest: Vec<usize>,
     next_nest: Vec<usize>,
     cat: &'a Cat,
+    /// rows an index holds per value, on average
+    per_key: &'a dyn Fn(&Index) -> f64,
     scope: Vec<(String, usize)>,
     width: usize,
     locals: Vec<String>,
@@ -166,8 +170,12 @@ fn walk(e: &Ex, f: &mut dyn FnMut(&Ex)) {
     }
 }
 fn walk_op(o: &Op, f: &mut dyn FnMut(&Ex)) {
+    walk_kind(&o.kind, f)
+}
+fn walk_kind(k: &OpKind, f: &mut dyn FnMut(&Ex)) {
     let mut slot = |s: usize| f(&Ex::Slot(s));
-    match &o.kind {
+    match k {
+        OpKind::IndexPick { from, .. } => from.iter().for_each(|k| walk_kind(k, f)),
         OpKind::Expand { from, to, into, .. } => {
             slot(*from);
             if *into {
@@ -210,7 +218,7 @@ fn slots(e: &Ex) -> Vec<usize> {
         Ex::Distinct(a, b) => v.extend([*a, *b]),
         Ex::Sub(ops) => ops.iter().for_each(|o| match &o.kind {
             OpKind::AllNodes { slot } | OpKind::LabelScan { slot, .. } | OpKind::NodeById { slot, .. } | OpKind::IndexSeek { slot, .. }
-            | OpKind::IndexRange { slot, .. } | OpKind::Path { slot, .. } => own.push(*slot),
+            | OpKind::IndexRange { slot, .. } | OpKind::IndexPick { slot, .. } | OpKind::Path { slot, .. } => own.push(*slot),
             OpKind::Expand { rel, to, into, .. } | OpKind::VarExpand { rel, to, into, .. } => {
                 own.push(*rel);
                 if !into {
@@ -630,8 +638,8 @@ impl C<'_> {
         let me = self.slot_name(slot);
         let free = |e: &Ex| slots(e).iter().all(|s| *s < bound.len() && bound[*s]);
         let mut wants = None;
-        let mut range: Option<(u32, u32, String, Option<(Ex, bool)>, Option<(Ex, bool)>, Option<Ex>)> = None;
-        let mut best: Option<(f64, &'static str, String, OpKind)> = None;
+        let mut ranges: Vec<(u32, u32, String, Option<(Ex, bool)>, Option<(Ex, bool)>, Option<Ex>)> = vec![];
+        let mut found: Vec<(f64, &'static str, String, OpKind)> = vec![];
         for p in preds {
             let Ex::Bin(op, a, b) = p else { continue };
             for (l, r, op) in [(a, b, Some(*op)), (b, a, flip(*op))] {
@@ -661,17 +669,20 @@ impl C<'_> {
                     match op {
                         Bin::Eq | Bin::In => {
                             let many = op == Bin::In;
-                            let c = if uniq { 1.0 } else { n.sqrt().max(1.0) } * if many { 10.0 } else { 1.0 };
-                            if best.as_ref().is_none_or(|b| c < b.0) {
-                                let d = format!("{d} {} {}", if many { "IN" } else { "=" }, self.text(r));
-                                best = Some((c, "IndexSeek", d, OpKind::IndexSeek { slot, index: ix.id, label, key: (**r).clone(), many }));
+                            let c = if uniq { 1.0 } else { (self.per_key)(ix).clamp(1.0, n.max(1.0)) } * if many { 10.0 } else { 1.0 };
+                            let d = format!("{d} {} {}", if many { "IN" } else { "=" }, self.text(r));
+                            let k = OpKind::IndexSeek { slot, index: ix.id, label, key: (**r).clone(), many };
+                            if uniq && !many {
+                                return (c, "IndexSeek", d, k, None); // one row at most: nothing beats it
                             }
+                            found.push((c, "IndexSeek", d, k));
                         }
                         _ => {
-                            if range.as_ref().is_some_and(|x| x.0 != ix.id) {
-                                continue;
-                            }
-                            let x = range.get_or_insert((ix.id, label, d, None, None, None));
+                            let at = ranges.iter().position(|x| x.0 == ix.id).unwrap_or_else(|| {
+                                ranges.push((ix.id, label, d, None, None, None));
+                                ranges.len() - 1
+                            });
+                            let x = &mut ranges[at];
                             match op {
                                 Bin::Gt | Bin::Ge if x.3.is_none() => x.3 = Some(((**r).clone(), op == Bin::Ge)),
                                 Bin::Lt | Bin::Le if x.4.is_none() => x.4 = Some(((**r).clone(), op == Bin::Le)),
@@ -683,14 +694,19 @@ impl C<'_> {
                 }
             }
         }
-        if let Some((index, label, d, lo, hi, prefix)) = range {
+        for (index, label, d, lo, hi, prefix) in ranges {
             let c = self.cat.label_n[label as usize] as f64 * if lo.is_some() && hi.is_some() || prefix.is_some() { 0.1 } else { 0.3 };
-            if best.as_ref().is_none_or(|b| c < b.0) {
-                best = Some((c, "IndexRange", d, OpKind::IndexRange { slot, index, label, lo, hi, prefix }));
-            }
+            found.push((c, "IndexRange", d, OpKind::IndexRange { slot, index, label, lo, hi, prefix }));
         }
-        if let Some((c, n, d, k)) = best {
-            return (c, n, d, k, None);
+        if found.len() > 1 {
+            let c = found.iter().map(|f| f.0).fold(f64::MAX, f64::min);
+            let d = found.iter().map(|f| f.2.as_str()).collect::<Vec<_>>().join(" or ");
+            let from: Vec<OpKind> = found.into_iter().map(|f| f.3).collect();
+            let label = match &from[0] { OpKind::IndexSeek { label, .. } | OpKind::IndexRange { label, .. } => *label, _ => unreachable!() };
+            return (c, "IndexPick", d, OpKind::IndexPick { slot, label, from }, wants);
+        }
+        if let Some((c, n, d, k)) = found.pop() {
+            return (c, n, d, k, wants);
         }
         // the rarest label
         let l = labels.iter().map(|l| (self.cat.label(l), l)).min_by_key(|(i, _)| i.map_or(0, |i| self.cat.label_n[i as usize]));
@@ -896,8 +912,8 @@ fn dedups(next: &[Clause]) -> bool {
     ok && (p.distinct || any) && !p.star
 }
 
-pub fn plan(clauses: &[Clause], cat: &Cat) -> Res<Plan> {
-    let mut c = C { cat, scope: vec![], width: 0, locals: vec![], descs: vec![], depth: 0, rows: 1.0, nest: vec![], next_nest: vec![] };
+pub fn plan(clauses: &[Clause], cat: &Cat, per_key: &dyn Fn(&Index) -> f64) -> Res<Plan> {
+    let mut c = C { cat, per_key, scope: vec![], width: 0, locals: vec![], descs: vec![], depth: 0, rows: 1.0, nest: vec![], next_nest: vec![] };
     let (mut stages, mut ops, mut columns) = (vec![], vec![], vec![]);
     let mut clauses = clauses.to_vec();
     if let Some(Clause::Call { name, yields, .. }) = clauses.last_mut() {

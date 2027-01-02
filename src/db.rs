@@ -11,7 +11,7 @@ use crate::{Error, Res};
 use redb::Database;
 use serde_json::{json, Value as J};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering as At};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as At};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -27,10 +27,14 @@ pub struct Opts {
     pub read_only: bool,
     /// leave this query out of the trace history and the advice
     pub quiet: bool,
+    /// set it to stop a read whose answer nobody wants any more
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// the tuner at work: it may only remove indexes it made itself
+    pub tuner: bool,
 }
 impl Default for Opts {
     fn default() -> Self {
-        Opts { timeout: Duration::from_secs(30), max_rows: 100_000, read_only: false, quiet: false }
+        Opts { timeout: Duration::from_secs(30), max_rows: 100_000, read_only: false, quiet: false, cancel: None, tuner: false }
     }
 }
 
@@ -170,6 +174,8 @@ struct Request {
 struct Tip {
     advice: Advice,
     seen: u64,
+    /// how often by someone who may write: others can't make the tuner change the database
+    asked: u64,
     sample: Option<(String, Params, u64)>,
 }
 
@@ -185,6 +191,10 @@ struct Core {
     tuned: Mutex<VecDeque<J>>,
     undone: Mutex<HashMap<String, Instant>>,
     next: AtomicU64,
+    /// recent reads, for the tuner to check that it slows none of them: parameters, time and trace
+    recent: Mutex<HashMap<String, (Params, f64, u64)>>,
+    /// rows per value of each index, and the state of the catalog they were counted in
+    per_key: Mutex<HashMap<u32, (u64, f64)>>,
 }
 
 pub struct Db {
@@ -219,14 +229,22 @@ impl Core {
         }
         Ok(p)
     }
-    fn plan(&self, key: &str, branch: usize, cl: &[Clause], cat: &Cat) -> Res<(Arc<Plan>, bool)> {
+    fn plan(&self, key: &str, branch: usize, cl: &[Clause], cat: &Cat, kv: &Kv) -> Res<(Arc<Plan>, bool)> {
         let (key, ep) = (format!("{branch}:{key}"), epoch(cat));
         if let Some((e, p)) = self.plans.lock().unwrap().get(&key) {
             if *e == ep {
                 return Ok((p.clone(), true));
             }
         }
-        let p = Arc::new(plan::plan(cl, cat)?);
+        let p = Arc::new(plan::plan(cl, cat, &|ix| {
+            if let Some((_, n)) = self.per_key.lock().unwrap().get(&ix.id).filter(|x| x.0 == ep) {
+                return *n;
+            }
+            let rows = cat.label_n[ix.label as usize];
+            let n = graph::per_key(kv, ix.id, rows).unwrap_or((rows as f64).sqrt());
+            self.per_key.lock().unwrap().insert(ix.id, (ep, n));
+            n
+        })?);
         let mut m = self.plans.lock().unwrap();
         if m.len() >= 512 {
             m.clear();
@@ -254,8 +272,19 @@ impl Core {
         Ok((kv, c))
     }
 
-    fn keep(&self, t: Trace, sample: Option<(&str, &Params)>) -> Arc<Trace> {
+    fn keep(&self, t: Trace, sample: Option<(&str, &Params)>, asked: bool) -> Arc<Trace> {
         let t = Arc::new(t);
+        if let Some((q, p)) = sample.filter(|s| s.0.len() < 16384) {
+            let mut m = self.recent.lock().unwrap();
+            // a busy query needs no fresh note every time
+            if m.get(q).is_none_or(|r| t.id > r.2 + 64) {
+                if m.len() >= 64 && !m.contains_key(q) {
+                    let oldest = m.iter().min_by_key(|x| x.1 .2).map(|x| x.0.clone());
+                    oldest.and_then(|k| m.remove(&k));
+                }
+                m.insert(q.into(), (p.clone(), t.total_us, t.id));
+            }
+        }
         if !t.advice.is_empty() {
             let mut m = self.tips.lock().unwrap();
             for a in &t.advice {
@@ -263,8 +292,9 @@ impl Core {
                 if m.len() >= 200 && !m.contains_key(&key) {
                     continue;
                 }
-                let e = m.entry(key).or_insert(Tip { advice: Advice { wasted: 0, ..a.clone() }, seen: 0, sample: None });
+                let e = m.entry(key).or_insert(Tip { advice: Advice { wasted: 0, ..a.clone() }, seen: 0, asked: 0, sample: None });
                 e.seen += 1;
+                e.asked += asked as u64;
                 // the worst read seen so far is what the tuner re-runs; writes are never replayed
                 if let Some((q, p)) = sample.filter(|_| e.sample.as_ref().is_none_or(|s| a.wasted > s.2)) {
                     e.sample = Some((q.to_string(), p.clone(), a.wasted));
@@ -287,7 +317,7 @@ impl Core {
         let start = Instant::now();
         *t = Trace { id: self.next.fetch_add(1, At::Relaxed), query: text.clone(), at_ms: crate::now_ms(), snapshot: cat.version, ..Default::default() };
         let mut out = Reply::default();
-        let lim = Limits { deadline: start + opts.timeout, held: 20_000_000 };
+        let lim = Limits { deadline: start + opts.timeout, held: 10_000_000, cancel: opts.cancel.clone() };
         match &parsed.stmt {
             Stmt::ShowIndexes => {
                 out.columns = ["label", "property", "kind"].map(String::from).to_vec();
@@ -301,11 +331,14 @@ impl Core {
             Stmt::CreateIndex { .. } | Stmt::DropIndex { .. } if parsed.explain => {}
             Stmt::CreateIndex { label, prop, kind, lax } => {
                 let mut w = Writer { kv, cat: Arc::make_mut(cat), vecs: changes, n: Counts::default() };
-                match w.create_index(label, prop, kind.clone()) {
-                    Err(e) if *lax && e.msg.contains("already has this kind") && w.cat.indexes.iter().any(|i| w.cat.label(label) == Some(i.label) && i.prop == *prop && (i.kind == *kind)) => {}
+                match w.create_index(label, prop, kind.clone(), opts.tuner) {
+                    // IF NOT EXISTS: an index that does the same is fine, and a unique one does all a plain one does
+                    Err(e) if *lax && e.code == "conflict" && w.cat.indexes.iter().any(|i| w.cat.label(label) == Some(i.label) && i.prop == *prop
+                        && (i.kind == *kind || (&i.kind, kind) == (&Kind::Range { unique: true }, &Kind::Range { unique: false }))) => {}
                     r => r?,
                 }
             }
+            Stmt::DropIndex { label, prop, kind } if opts.tuner && !cat.indexes.iter().any(|i| i.auto && cat.label(label) == Some(i.label) && i.prop == *prop && std::mem::discriminant(&i.kind) == std::mem::discriminant(kind)) => {}
             Stmt::DropIndex { label, prop, kind } => {
                 let n = Writer { kv, cat: Arc::make_mut(cat), vecs: changes, n: Counts::default() }.drop_index(label, prop, kind)?;
                 if n == 0 {
@@ -319,7 +352,7 @@ impl Core {
                 let mut seen = std::collections::HashSet::new();
                 for (i, b) in branches.iter().enumerate() {
                     let p0 = Instant::now();
-                    let (plan, cached) = self.plan(text, i, b, cat)?;
+                    let (plan, cached) = self.plan(text, i, b, cat, kv)?;
                     t.plan_us += micros(p0.elapsed());
                     t.cached = cached;
                     if i > 0 && plan.columns != out.columns {
@@ -428,7 +461,11 @@ impl Core {
         for r in batch {
             let (saved, mark) = (cat.clone(), changes.len());
             let mut t = Trace::default();
+            let late = r.sent.elapsed() > r.opts.timeout;
             let mut one = || r.stmts.iter().map(|s| {
+                if late {
+                    return Err(Error::new("timeout", "other writes took so long that this one never started".into()));
+                }
                 let out = self.exec(s, &r.opts, &mut kv, &mut cat, &mut changes, &mut t)?;
                 Ok((out, std::mem::take(&mut t)))
             }).collect::<Res<Vec<_>>>();
@@ -440,7 +477,7 @@ impl Core {
                     failed = true;
                     t.error = Some(e.to_string());
                     t.total_us = micros(r.sent.elapsed());
-                    self.keep(t, None);
+                    self.keep(t, None, true);
                     kv.rollback()?;
                     cat = saved;
                     changes.truncate(mark);
@@ -469,7 +506,7 @@ impl Core {
                 t.commit_us = commit;
                 t.shared = batch.len();
                 t.total_us = micros(r.sent.elapsed());
-                reply.trace = self.keep(t, None);
+                reply.trace = self.keep(t, None, true);
                 reply
             }).collect())
         }).collect())
@@ -510,6 +547,7 @@ impl Drop for Forget<'_> {
     fn drop(&mut self) {
         if self.1 {
             self.0.plans.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.0.per_key.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
 }
@@ -617,7 +655,7 @@ impl Db {
         }
         let core = Arc::new(Core {
             db, cat: RwLock::new(Arc::new(cat)), plans: Default::default(), parsed: Default::default(), vecs: RwLock::new(vecs),
-            traces: Default::default(), tips: Default::default(), tuned: Default::default(), undone: Default::default(), next: AtomicU64::new(1),
+            traces: Default::default(), tips: Default::default(), tuned: Default::default(), undone: Default::default(), recent: Default::default(), per_key: Default::default(), next: AtomicU64::new(1),
         });
         if cfg!(target_family = "wasm") {
             // no threads: writes run on the caller, still one batch and one commit each
@@ -651,12 +689,12 @@ impl Db {
             Err(e) => {
                 t.error = Some(e.to_string());
                 if !opts.quiet {
-                    self.core.keep(t, (e.code == "timeout").then_some((q, &s.2)));
+                    self.core.keep(t, (e.code == "timeout").then_some((q, &s.2)), !opts.read_only);
                 }
                 return Err(e);
             }
         };
-        r.trace = if opts.quiet { Arc::new(t) } else { self.core.keep(t, Some((q, &s.2))) };
+        r.trace = if opts.quiet { Arc::new(t) } else { self.core.keep(t, Some((q, &s.2)), !opts.read_only) };
         Ok(r)
     }
 
@@ -670,6 +708,7 @@ impl Db {
     }
 
     fn submit(&self, stmts: Vec<Statement>, opts: &Opts) -> Res<Vec<Reply>> {
+        let opts = &Opts { cancel: None, ..opts.clone() }; // a write that was sent is carried out
         if opts.read_only && stmts.iter().any(|s| s.1.writes()) {
             return Err(Error::new("read_only", "this connection can't write".into()));
         }
@@ -717,15 +756,19 @@ impl Db {
     }
 
     /// Apply suggested indexes, re-run the query that prompted each, and keep only those that made
-    /// it at least 1.5 times faster.
+    /// it at least 1.5 times faster and slowed down none of the other recent queries.
     pub fn tune(&self, opts: &Opts) -> Res<Vec<J>> {
         self.tune_some(opts, |_, _| true)
     }
 
-    /// The same without being asked: only for scans seen at least twice, and not for a fix that was undone in the last hour.
+    /// The same without being asked: only for scans that someone who may write caused at least twice, not for a fix
+    /// that was undone in the last hour, and never more than 32 indexes.
     pub fn auto_tune(&self, opts: &Opts) -> Res<Vec<J>> {
         self.undone().retain(|_, t| t.elapsed() < Duration::from_secs(3600));
-        self.tune_some(opts, |fix, seen| seen > 1 && !self.undone().contains_key(fix))
+        if self.core.snapshot()?.1.indexes.iter().filter(|i| i.auto).count() >= 32 {
+            return Ok(vec![]);
+        }
+        self.tune_some(opts, |fix, asked| asked > 1 && !self.undone().contains_key(fix))
     }
 
     fn undone(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
@@ -752,23 +795,24 @@ impl Db {
     }
 
     fn tune_some(&self, opts: &Opts, want: impl Fn(&str, u64) -> bool) -> Res<Vec<J>> {
-        let todo: Vec<(String, String, Params)> = self.core.tips.lock().unwrap().iter().filter(|(k, t)| want(k, t.seen))
+        let todo: Vec<(String, String, Params)> = self.core.tips.lock().unwrap().iter().filter(|(k, t)| want(k, t.asked))
             .filter_map(|(k, t)| t.advice.fix.as_ref().and(t.sample.clone()).map(|(q, p, _)| (k.clone(), q, p))).collect();
-        let time = |q: &str, p: &Params| -> Res<f64> {
-            let mut v = vec![];
-            for _ in 0..5 {
-                if v.len() == 1 && v[0] > 1e6 {
-                    return Ok(v[0]); // over a second: once is enough
+        // other work on the machine only ever adds time, so the fastest run is the fairest
+        let time = |q: &str, p: &Params, runs: usize| -> Res<f64> {
+            let mut best = f64::MAX;
+            for _ in 0..runs {
+                best = best.min(self.run(q, p.clone(), &Opts { quiet: true, ..opts.clone() })?.trace.exec_us);
+                if best > 1e6 {
+                    break; // over a second: once is enough
                 }
-                v.push(self.run(q, p.clone(), &Opts { quiet: true, ..opts.clone() })?.trace.exec_us);
             }
-            // other work on the machine only ever adds time, so the fastest run is the fairest
-            Ok(v.into_iter().fold(f64::MAX, f64::min))
+            Ok(best)
         };
+        let own = Opts { tuner: true, quiet: true, ..opts.clone() };
         let mut out = vec![];
         for (fix, q, p) in todo {
             let forget = || drop(self.core.tips.lock().unwrap().remove(&fix));
-            let before = match time(&q, &p) {
+            let before = match time(&q, &p, 5) {
                 Ok(t) => t,
                 Err(e) if e.code == "timeout" => micros(opts.timeout),
                 Err(_) => {
@@ -776,33 +820,57 @@ impl Db {
                     continue;
                 }
             };
-            if let Err(e) = self.run(&fix, Params::new(), opts) {
+            // other recent queries about the same label, which the new index could lead astray
+            let label = match &self.core.parse(&fix)?.stmt {
+                Stmt::CreateIndex { label, .. } => label.clone(),
+                _ => continue,
+            };
+            let mut others: Vec<(String, Params, u64)> = self.core.recent.lock().unwrap().iter()
+                .filter(|(t, r)| **t != q && t.contains(&label) && r.1 < 250_000.0).map(|(t, r)| (t.clone(), r.0.clone(), r.2)).collect();
+            others.sort_by_key(|o| std::cmp::Reverse(o.2));
+            let others: Vec<(String, Params, f64)> = others.into_iter().take(20).filter_map(|(q, p, _)| time(&q, &p, 3).ok().map(|t| (q, p, t))).collect();
+            if let Err(e) = self.run(&fix, Params::new(), &own) {
                 if e.code == "storage" {
                     return Err(e);
                 }
                 forget();
                 continue;
             }
-            let after = time(&q, &p).unwrap_or(f64::MAX);
-            let undo = || self.run(&fix.replacen("CREATE", "DROP", 1), Params::new(), opts);
+            let after = time(&q, &p, 5).unwrap_or(f64::MAX);
+            let undo = || self.run(&fix.replacen("CREATE", "DROP", 1), Params::new(), &own);
+            let worse = |a: f64, b: f64| a > b * 1.5 && a - b > 100.0;
+            let mut slowed = J::Null;
             let (mut before, mut kept) = (before, after * 1.5 <= before);
+            if kept {
+                for (q, p, was) in &others {
+                    let now = time(q, p, 3).unwrap_or(f64::MAX);
+                    if worse(now, *was) && worse(time(q, p, 7).unwrap_or(f64::MAX), *was) {
+                        slowed = json!({"query": q, "before_us": was, "after_us": now});
+                        kept = false;
+                        break;
+                    }
+                }
+            }
             if !kept {
                 undo()?;
             } else if after * 4.0 > before {
                 // The machine may just have become less busy in between. Time it without the index once more.
                 undo()?;
-                before = before.min(time(&q, &p).unwrap_or(before));
+                before = before.min(time(&q, &p, 5).unwrap_or(before));
                 kept = after * 1.5 <= before;
                 if kept {
-                    self.run(&fix, Params::new(), opts)?;
+                    // a conflict means someone made the index themselves just now
+                    self.run(&fix, Params::new(), &own).map(drop).or_else(|e| if e.code == "conflict" { Ok(()) } else { Err(e) })?;
                 }
             }
+            forget();
             if after == f64::MAX {
-                forget();
                 continue;
             }
-            self.core.tips.lock().unwrap().remove(&fix);
-            let done = json!({"change": fix, "query": q, "before_us": before, "after_us": after, "kept": kept});
+            let mut done = json!({"change": fix, "query": q, "before_us": before, "after_us": after, "kept": kept});
+            if !slowed.is_null() {
+                done["slowed"] = slowed;
+            }
             let mut log = self.core.tuned.lock().unwrap();
             log.truncate(99);
             log.push_front(done.clone());

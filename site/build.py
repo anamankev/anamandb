@@ -20,7 +20,7 @@ while i < len(lines):
         out.append("<pre>" + html.escape("\n".join(lines[i + 1 : j]), quote=False) + "</pre>")
         i = j
     elif l.startswith("## "):
-        out.append(f'<h2 id="docs-{l[3:].lower()}">{inline(l[3:])}</h2>')
+        out.append(f'<h2 id="docs-{l[3:].lower().replace(" ", "-")}">{inline(l[3:])}</h2>')
     elif l.startswith("|"):
         rows = []
         while i < len(lines) and lines[i].startswith("|"):

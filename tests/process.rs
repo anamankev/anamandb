@@ -273,3 +273,92 @@ fn plain_start_loads_samples_once_and_finds_the_running_one() {
     }
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+/// Agents may only read over /mcp unless the server was told otherwise, and `hopdb mcp --server` passes them on.
+#[test]
+fn agents_read_only_unless_allowed() {
+    let t = Tmp::new("agents");
+    let call = |q: &str| json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query","arguments":{"query": q}}}).to_string();
+    {
+        let s = serve(&t.0, &[]);
+        assert_eq!(s.http("POST", "/mcp", &[JS], &call("CREATE (:A {x: 5})")).1["result"]["isError"], json!(true));
+    }
+    let s = serve_with(&t.0, &[], &["--allow-writes"]);
+    assert_eq!(s.http("POST", "/mcp", &[JS], &call("CREATE (:A {x: 5})")).1["result"]["isError"], json!(false));
+    let mut c = Command::new(BIN).args(["mcp", "--server", &s.1]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut i = c.stdin.take().unwrap();
+    writeln!(i, "{}\n{}", json!({"jsonrpc":"2.0","method":"notifications/initialized"}), call("MATCH (a:A) RETURN a.x")).unwrap();
+    drop(i);
+    let out = String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap();
+    assert!(out.lines().count() == 1 && out.contains("[5]"), "{out}");
+}
+
+#[test]
+fn import_is_checked_first_and_can_run_again() {
+    let t = Tmp::new("import");
+    let file = format!("{}.jsonl", t.0);
+    let hop = |args: &[&str]| {
+        let o = Command::new(BIN).args(args).args(["--db", &t.0]).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
+    };
+    let rows = "{\"label\":\"P\",\"props\":{\"id\":1}}\n{\"label\":\"P\",\"props\":{\"id\":2}}\n{\"type\":\"F\",\"from\":[\"P\",\"id\",1],\"to\":[\"P\",\"id\",2]}\n";
+    std::fs::write(&file, format!("{rows}{{\"label\":\"P\",\"prosp\":{{\"id\":3}}}}\n")).unwrap();
+    let (ok, said) = hop(&["import", &file]);
+    assert!(!ok && said.contains("line 4") && said.contains("prosp"), "{said}");
+    assert!(!std::path::Path::new(&t.0).exists(), "nothing was loaded");
+    std::fs::write(&file, rows).unwrap();
+    // a unique index made first used to stop the import halfway
+    assert!(hop(&["query", "CREATE UNIQUE INDEX FOR (p:P) ON (p.id)"]).0);
+    let (ok, said) = hop(&["import", &file]);
+    assert!(ok && said.contains("2 nodes and 1 edges"), "{said}");
+    assert!(!hop(&["import", &file]).0, "a second time clashes");
+    let (ok, said) = hop(&["import", "--update", &file]);
+    assert!(ok && said.contains("0 nodes and 0 edges") && said.contains("3 there already"), "{said}");
+    assert!(hop(&["query", "MATCH (:P)-[f:F]->(:P) RETURN count(f) AS n"]).1.contains("{\"n\":1}"));
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn command_line_mistakes_are_caught() {
+    let t = Tmp::new("cli");
+    let hop = |args: &[&str]| {
+        let o = Command::new(BIN).args(args).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr))
+    };
+    assert_eq!(hop(&["--version"]), (true, format!("hopdb {}\n", env!("CARGO_PKG_VERSION"))));
+    assert!(hop(&["start", "--help"]).1.contains("--no-browser"));
+    for args in [&["check"][..], &["mcp"], &["query", "MATCH (n) RETURN n"]] {
+        let (ok, said) = hop(&[args, &["--db", &t.0]].concat());
+        assert!(!ok && said.contains("there is no database at"), "{said}");
+    }
+    assert!(!std::path::Path::new(&t.0).exists());
+    assert!(hop(&["serve", "--auto-tun", "--db", &t.0]).1.contains("unknown option --auto-tun"));
+    assert!(hop(&["sevre"]).1.contains("unknown command sevre"));
+    let s = serve(&t.0, &[]);
+    let (_, said) = hop(&["serve", "--db", &Tmp::new("cli2").0, "--listen", &s.1]);
+    assert!(said.contains("already in use") && said.contains("--listen 127.0.0.1:"), "{said}");
+    assert!(hop(&["check", "--db", &t.0]).1.contains("open in another hopdb"));
+}
+
+/// Queries whose clients hung up must not keep the server busy.
+#[test]
+fn abandoned_queries_stop() {
+    let t = Tmp::new("gone");
+    let s = serve(&t.0, &[]);
+    let ask = |q: &str| s.http("POST", "/v1/query", &[JS], &json!({"query": q}).to_string());
+    ask("UNWIND range(1,3000) AS i CREATE (:P {i: i})");
+    let body = json!({"query": "MATCH (a:P), (b:P), (c:P) RETURN count(*)"}).to_string();
+    let open: Vec<_> = (0..40).map(|_| {
+        let mut c = TcpStream::connect(&s.1).unwrap();
+        write!(c, "POST /v1/query HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", s.1, body.len()).unwrap();
+        c
+    }).collect();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    drop(open);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let stopped = || s.http("GET", "/v1/traces", &[], "").1["traces"].as_array().unwrap().iter().filter(|t| t["query"].as_str().unwrap().contains("(c:P)")).count();
+    while stopped() < 40 {
+        assert!(std::time::Instant::now() < until, "{} of 40 stopped", stopped());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}

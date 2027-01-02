@@ -3,7 +3,7 @@ const SOURCE = 'https://github.com/anamankev/anamandb'; // the repository's addr
 const $ = i => document.getElementById(i), all = q => [...document.querySelectorAll(q)], still = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const el = (t, p = {}, ...c) => { const e = document.createElement(t); for (const k in p) k in e ? e[k] = p[k] : e.setAttribute(k, p[k]); e.append(...c); return e; };
 const n = x => Number(x).toLocaleString('en-US'), many = (x, w) => `${n(x)} ${w}${x === 1 ? '' : 's'}`;
-const time = u => u < 1000 ? u.toFixed(u < 10 ? 1 : 0) + ' µs' : (u / 1000).toFixed(u < 2e4 ? 1 : 0) + ' ms';
+const time = u => u < .05 ? '< 0.1 µs' : u < 1000 ? u.toFixed(u < 10 ? 1 : 0) + ' µs' : (u / 1000).toFixed(u < 2e4 ? 1 : 0) + ' ms';
 const css = k => { const e = el('i', { style: `color:var(${k})` }); $('con').append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
 
 /* code colours */
@@ -33,7 +33,7 @@ label(document);
 async function copy(text, b) { const was = b.textContent; try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { b.textContent = 'Could not copy'; } setTimeout(() => b.textContent = was, 1500); }
 all('.copy').forEach(b => b.onclick = () => copy(b.closest('.box').querySelector('pre').textContent, b));
 $('prompt').onclick = e => copy($('setup').textContent, e.currentTarget);
-if (SOURCE) { $('src').href = SOURCE; $('src').hidden = false; }
+if (SOURCE) { $('src').href = SOURCE; $('src').hidden = false; all('[data-src]').forEach(x => x.href = SOURCE); }
 
 /* theme */
 const root = document.documentElement, dark = () => (root.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light')) === 'dark', nameTheme = () => $('theme').textContent = dark() ? 'Light' : 'Dark';
@@ -208,10 +208,12 @@ new IntersectionObserver(e => { seen = e.at(-1).isIntersecting; if (seen) frame(
 
 /* tuner */
 const SLOW = "MATCH (p:Person) WHERE p.age = 33 AND p.team = 'Search'\nRETURN p.name ORDER BY p.name LIMIT 5"; let slow = 0, tuned = null;
+$('rq').innerHTML = hl(SLOW, 'cypher');
+const race = (b, a, note) => { const m = Math.max(b, a || 0); $('rled').className = 'sq on'; $('rb').textContent = time(b); $('ra').textContent = a ? time(a) : 'waiting'; $('rbb').style.width = b / m * 100 + '%'; $('rab').style.width = a ? Math.max(.8, a / m * 100) + '%' : 0; $('rs').textContent = note; };
 const speed = async () => (await query(SLOW, null, { average: true })).trace.total_us;
 function showTune(c, why, a, b, st, k) { all('[data-tune]').forEach(x => { x.replaceChildren(el('tr', {}, el('td', {}, el('code', { textContent: c })), el('td', { textContent: why }), el('td', { className: 'num', textContent: a }), el('td', { className: 'num', textContent: b }), el('td', {}, el('span', { className: 'st' }, el('i', { className: 'sq', style: `background:var(--${k})` }), st)))); }); label(document); $('tdot').style.background = `var(--${k})`; }
 const sayTune = t => all('[data-tunesay]').forEach(x => x.textContent = t), WHY = 'Reads all 2,000 people to return 5';
-async function before() { slow = await speed(); showTune('Index on Person.age', WHY, time(slow), '...', 'Proposed', 'warn'); sayTune('One slow scan found. It reads all 2,000 people to return 5.'); }
+async function before() { slow = await speed(); race(slow, 0, 'No index yet'); showTune('Index on Person.age', WHY, time(slow), '...', 'Proposed', 'warn'); sayTune('One slow scan found. It reads all 2,000 people to return 5.'); }
 const bT = all('[data-dotune]');
 async function tune() {
   bT.forEach(b => b.disabled = true);
@@ -220,7 +222,7 @@ async function tune() {
     else {
       showTune('Index on Person.age', WHY, time(slow), '...', 'Measuring', 'acc'); await query(SLOW, null, { quiet: false }); const r = await ask({ op: 'tune' }); if (r.error) throw new Error(r.error.message || r.error);
       const kept = r.changes.filter(c => c.kept), now = await speed(); tuned = kept.map(c => c.change.match(/\(n\.(\w+)\)/)?.[1]).filter(Boolean); const what = r.changes.map(c => c.change).join('; ') || 'No change', x = (slow / now).toFixed(0);
-      showTune(what, WHY, time(slow), time(now), kept.length ? 'Kept' : 'Removed', kept.length ? 'ok' : 'warn'); sayTune(kept.length ? `${x} times faster, so the index stays.` : 'It did not help enough, so it was removed.'); log('TUNE', `${what}: ${time(slow)} to ${time(now)}`, 'ok'); bT.forEach(b => b.textContent = 'Undo');
+      race(slow, now, kept.length ? 'Reads only the people who are 33' : 'The index was removed again'); showTune(what, WHY, time(slow), time(now), kept.length ? 'Kept' : 'Removed', kept.length ? 'ok' : 'warn'); sayTune(kept.length ? `${x} times faster, so the index stays.` : 'It did not help enough, so it was removed.'); log('TUNE', `${what}: ${time(slow)} to ${time(now)}`, 'ok'); bT.forEach(b => b.textContent = 'Undo');
     }
     await schema();
   } catch (e) { sayTune(e.message); }
