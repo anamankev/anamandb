@@ -1,5 +1,7 @@
 # hopdb
 
+**[Try it in your browser](https://anamankev.github.io/anamandb/)**. The page runs the whole engine.
+
 The database that speeds itself up. It notices slow queries, builds the missing index, and keeps it only if the query got faster. Records, relationships, text and AI vectors live in one file, behind one binary.
 
 Every query returns its rows and a real execution trace: time, rows and reads per operator, and the edges it walked.
@@ -69,15 +71,18 @@ Without a token the server only listens on this machine. Set `HOPDB_TOKEN` (and 
 
 | | hopdb | SQLite |
 |---|---|---|
-| Point read by id | 5.3 us | **2.1 us** |
-| 1 hop with names | 18 us | **7.4 us** |
-| 2 hops, count paths | 68 us | **14 us** |
-| 3 hops, distinct people | **0.57 ms** | 0.84 ms |
-| 4 hops, distinct people | **4.7 ms** | 11.1 ms |
-| Shortest path | 0.36 ms | not run |
-| Durable writes, 1 client | 2,100/s | **11,500/s** |
-| Durable writes, 64 clients | 8,900/s | not run |
-| Nearest 10 of 20,000 vectors | 0.67 ms, 100% recall | not run |
+| Point read by id | 5.1 us | **1.9 us** |
+| 1 hop with names | 16 us | **6.6 us** |
+| 2 hops, count paths | 46 us | **10.8 us** |
+| 3 hops, distinct people | 0.42 ms | **0.24 ms** |
+| 4 hops, distinct people | 4.2 ms | **3.0 ms** |
+| Shortest path | 0.33 ms | not run |
+| Durable writes, 1 client | 2,400/s | **13,600/s** |
+| Durable writes, 64 clients | 11,000/s | not run |
+| Nearest 10 of 20,000 vectors | 0.49 ms, 100% recall | not run |
+| File size | 143 MB | **16 MB** |
+
+SQLite is faster and smaller here. hopdb trades that for short relationship queries, built-in search and a trace with every answer. These are calls inside one program. Over HTTP, a point read takes about 0.14 ms in total.
 
 Reproduce with `cargo run --release --example bench -- DIR` and `python3 bench/sqlite.py DIR`. The vectors are synthetic and clustered. Expect lower recall on harder data.
 
@@ -125,3 +130,7 @@ The look is described in [site/DESIGN.md](site/DESIGN.md). `site/publish.sh` put
 - Vector indexes live in memory and are rebuilt at startup. Until that finishes, searches scan, which is slower but exact.
 - PageRank and components load every relationship into memory.
 - Storage is [redb](https://github.com/cberner/redb), a copy-on-write B-tree, so small commits cost more than in an append-only log.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Made by Kelvin Godwin Anaman.

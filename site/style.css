@@ -73,3 +73,4 @@ dialog{border:1px solid var(--line);background:var(--panel);color:var(--ink);pad
 .one .body{max-width:820px}.dl td{vertical-align:middle}.dl td:last-child{text-align:end}.dl tr:last-child td{border-bottom:0}.nodl{border:1px solid var(--line);padding:12px 16px;background:var(--fill)}
 .doc.one{grid-template-columns:minmax(0,820px)}
 @media(max-width:700px){.dl td:last-child{padding:8px 0 4px 98px;text-align:start}}
+.fit{margin:0;padding:14px 16px 18px 34px}.fit li{padding:5px 0;color:var(--soft)}

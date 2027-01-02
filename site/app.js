@@ -19,25 +19,9 @@ all('pre[data-hl]').forEach(p => { if (p.dataset.hl) p.innerHTML = hl(p.textCont
 all('#docs pre').forEach(p => p.innerHTML = hl(p.textContent, p.textContent.startsWith('{') ? 'json' : 'cypher'));
 
 /* fixed content */
-$('sp').innerHTML = [['Look up one person', 5.3, 2.1], ['Who they follow', 18, 7.4], ['Two hops out', 68, 14], ['Three hops out', 567, 843], ['Four hops out', 4726, 11084], ['One write, synced to disk', 474, 87]].map(([t, a, b]) => {
+$('sp').innerHTML = [['Look up one person', 5.1, 1.9], ['Who they follow', 16, 6.6], ['Two hops out', 46, 10.8], ['Three hops out', 423, 244], ['Four hops out', 4246, 3011], ['One write, synced to disk', 424, 73]].map(([t, a, b]) => {
   const c = v => `<td class="num${v === Math.min(a, b) ? ' win' : ''}"${v === Math.min(a, b) ? '' : ' style="color:var(--mute)"'}>${time(v)}</td>`, w = v => v / Math.max(a, b) * 100;
   return `<tr><td>${t}</td>${c(a)}${c(b)}<td class="bars"><div class="b h1" style="width:${w(a)}%"></div><div class="b" style="width:${w(b)}%"></div></td></tr>`; }).join('');
-$('vs').innerHTML = [
-  ['Query language', '<strong>Cypher subset with a query planner</strong>', 'SQL subset for documents, separate calls for following links'],
-  ['Trace', '<strong>Every query:</strong> time, rows and reads per step, plus the links walked', 'When following links: time and row counts per hop'],
-  ['Tuning', '<strong>Automatic: builds an index, times it, keeps it only if it helps</strong>', 'Described on the website, not in the code'],
-  ['Vector and keyword search', '<strong>Both, in the same query as relationships</strong>', 'Not in the code'],
-  ['Transactions', '<strong>Reads and writes together, all or nothing</strong>', 'All-or-nothing batches of writes'],
-  ['Consistent reads', '<strong>Each query sees one moment in time</strong>', 'Writes can land halfway through a long read'],
-  ['Backups', '<strong>One file, taken while it runs</strong>', 'Not in the code'],
-  ['Console on the website', '<strong>Runs the engine</strong>', 'Scripted demo'],
-  ['Agents over MCP', 'Yes', 'Yes'],
-  ['SDKs', '<strong>Java, TypeScript, Python and Go</strong>', 'Python and TypeScript'],
-  ['Downloads', 'Mac, Windows and Linux', 'Mac, Windows and Linux'],
-  ['Desktop app', 'No, the console opens in your browser', '<strong>Yes</strong>'],
-  ['Dependencies', 'Storage by redb, plus common Rust libraries', '<strong>None, storage engine written from scratch</strong>'],
-  ['Several machines', 'No', 'Being built, not connected yet'],
-].map(r => `<tr>${r.map(c => `<td><span>${c}</span></td>`).join('')}</tr>`).join('');
 const langs = Object.keys(CODE);
 langs.forEach((l, i) => $('tabs').append(el('button', { type: 'button', role: 'tab', id: 'lang' + i, 'aria-controls': 'panel', textContent: l, onclick: () => lang(i) })));
 function lang(i) { const c = CODE[langs[i]]; $('code').innerHTML = hl(c.src, langs[i]); $('lrun').textContent = '$ ' + c.run; $('lout').textContent = c.out; $('panel').setAttribute('aria-labelledby', 'lang' + i); pressTab($('tabs'), i); }
@@ -279,7 +263,7 @@ async function search() {
 $('ask').oninput = search;
 
 /* search box */
-const pal = $('pal'), THINGS = [...EX.map(([f, , , t], i) => [t, 'query', () => { location.hash = 'top'; openTab('map'); pick(i); }]), ...[['Overview', 'top'], ['Download', 'download'], ['Get started', 'start'], ['Docs: query language', 'docs'], ['Docs: indexes', 'docs-indexes'], ['Docs: procedures', 'docs-procedures'], ['SDKs: Java, TypeScript, Python, Go', 'sdks'], ['Agents and MCP', 'agents'], ['HTTP API', 'start-http'], ['Benchmarks', 'bench'], ['Compare with youdaheDB', 'compare']].map(([t, h]) => [t, 'page', () => { location.hash = h; }]), ['Tune the slow query', 'action', () => { location.hash = 'tune'; touched = true; tune(); }], ['Cut the power 100 times', 'action', () => { location.hash = 'crash'; plug(100); }]];
+const pal = $('pal'), THINGS = [...EX.map(([f, , , t], i) => [t, 'query', () => { location.hash = 'top'; openTab('map'); pick(i); }]), ...[['Overview', 'top'], ['Download', 'download'], ['Get started', 'start'], ['Docs: query language', 'docs'], ['Docs: indexes', 'docs-indexes'], ['Docs: procedures', 'docs-procedures'], ['SDKs: Java, TypeScript, Python, Go', 'sdks'], ['Agents and MCP', 'agents'], ['HTTP API', 'start-http'], ['Benchmarks', 'bench'], ['When to pick hopdb', 'fit']].map(([t, h]) => [t, 'page', () => { location.hash = h; }]), ['Tune the slow query', 'action', () => { location.hash = 'tune'; touched = true; tune(); }], ['Cut the power 100 times', 'action', () => { location.hash = 'crash'; plug(100); }]];
 let hit = 0, hits = [];
 function find() { const q = $('palq').value.toLowerCase(); hits = THINGS.filter(t => t[0].toLowerCase().includes(q)); hit = Math.min(hit, Math.max(0, hits.length - 1)); $('hits').replaceChildren(...(hits.length ? hits.map((t, i) => el('button', { type: 'button', className: i === hit ? 'on' : '', onclick: () => { pal.close(); t[2](); } }, t[0], el('span', { textContent: t[1] }))) : [el('p', { className: 'sub', style: 'padding:10px 18px', textContent: 'Nothing found.' })])); $('hits').children[hit]?.scrollIntoView({ block: 'nearest' }); }
 const openPal = () => { if (pal.open) return; $('palq').value = ''; hit = 0; find(); pal.showModal(); };
