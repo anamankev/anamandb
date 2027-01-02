@@ -1,0 +1,4 @@
+db = hopdb.connect(url)
+r = db.query(question, id=7)
+for p in r:
+    print(p["name"], p["shared"])

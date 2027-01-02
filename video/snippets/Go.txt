@@ -1,0 +1,4 @@
+db := hopdb.Connect(url)
+r, err := db.Query(ctx, question, hopdb.Params{"id": 7})
+if err == nil { err = r.Scan(&people) }
+for _, p := range people { fmt.Println(p.Name, p.Shared) }

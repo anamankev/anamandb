@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hopdb console</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10201b);--ink:light-dark(#10241d,#eaf3ee);--dim:light-dark(#5a6b64,#9db3a9);--line:light-dark(#d5ddd9,#2b423a);
+--field:light-dark(#f1f5f2,#182c25);--top:#00463c;--go:#e6f5c8;--bad:light-dark(#b93a22,#ff8f78);
+--h0:light-dark(#00463c,#e6f5c8);--h1:light-dark(#d9472b,#ff7a5f);--h2:light-dark(#1f6fc4,#6fb3ff);--h3:light-dark(#a07400,#f2c230);--h4:light-dark(#8a3fa0,#d796ea)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+button,select,textarea,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--h2);outline-offset:2px}
+header{background:var(--top);color:#fff;padding:20px max(4vw,16px) 24px}
+.bar{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:baseline;margin-bottom:14px}
+h1{font-size:26px;letter-spacing:-.02em;margin:0;line-height:1.1}
+#stats{color:#cfe3d8;font-size:14px}
+textarea{display:block;width:100%;min-height:124px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;resize:vertical;border:0;border-radius:6px;padding:14px 16px;background:#fff;color:#10241d;font-size:15px;line-height:1.55}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;align-items:center}
+button{border:0;border-radius:6px;min-height:44px;padding:0 18px;background:var(--go);color:#10241d;font-weight:600;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+.ghost{background:transparent;color:inherit;border:1px solid currentColor;font-weight:500}
+header select{min-height:44px;border-radius:6px;border:1px solid #8fb5a5;background:#00594c;color:#fff;padding:0 12px;max-width:100%}
+header .hint{color:#cfe3d8;font-size:13px;margin-left:auto}
+main{padding:24px max(4vw,16px) 48px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px 40px}
+@media(max-width:960px){main{grid-template-columns:minmax(0,1fr)}}
+section{align-self:start}
+h2{font-size:19px;margin:0 0 4px;letter-spacing:-.01em}
+.sub{color:var(--dim);margin:0 0 12px;font-size:14px}
+.scroll{overflow-x:auto}
+svg{display:block;width:100%}
+svg text{fill:var(--ink);font-size:13px}
+svg .faint{fill:var(--dim)}
+.op{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:10px 0;border-top:1px solid var(--line)}
+.op b{font-weight:600}.op .d{color:var(--dim);font-size:13px;overflow-wrap:anywhere;font-family:ui-monospace,Menlo,Consolas,monospace}
+.op .t{text-align:right;font-variant-numeric:tabular-nums}
+.track{grid-column:1/-1;height:8px;background:var(--field);border-radius:2px;overflow:hidden;position:relative}
+.track i{position:absolute;top:0;bottom:0;background:var(--c);border-radius:2px;min-width:2px}
+.op small{grid-column:1/-1;color:var(--dim);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 14px 8px 0;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}
+th{font-weight:600;border:0;white-space:nowrap}
+td{font-variant-numeric:tabular-nums;max-width:420px}
+.tip{background:var(--field);padding:12px 14px;border-radius:6px;margin-top:10px}
+.tip code{display:block;margin-top:4px;overflow-wrap:anywhere;font-size:13px}
+.err{color:var(--bad);font-weight:600;overflow-wrap:anywhere}
+.past{display:flex;width:100%;gap:12px;background:none;border-top:1px solid var(--line);border-radius:0;padding:8px 0;font-weight:400;color:inherit;text-align:left;align-items:center}
+.past span:first-child{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.past span:last-child{font-variant-numeric:tabular-nums;color:var(--dim)}
+@keyframes ride{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.edge{fill:none;stroke-width:2.5;stroke-linecap:round;stroke-dasharray:1;animation:ride .45s ease-out both}
+@media(prefers-reduced-motion:reduce){.edge{animation:none}}
+</style>
+<header>
+  <div class="bar"><h1>hopdb</h1><span id="stats"></span></div>
+  <label for="q" hidden>Query</label>
+  <textarea id="q" spellcheck="false" autocapitalize="off"></textarea>
+  <div class="row">
+    <button id="run">Run query</button>
+    <select id="ex" aria-label="Example queries"></select>
+    <span class="hint">Ctrl or ⌘ with Enter runs it</span>
+  </div>
+</header>
+<main>
+  <section><h2>Route</h2><p class="sub" id="routesub">The edges this query walked, in order.</p><div class="scroll" id="route"></div></section>
+  <section><h2 id="total">Trace</h2><p class="sub" id="tracesub"></p><div id="ops"></div><div id="tips"></div></section>
+  <section><h2>Rows</h2><p class="sub" id="rowsub"></p><div class="scroll" id="rows"></div></section>
+  <section><h2>Recent queries</h2><p class="sub">Slow ones feed the tuner.</p><div id="past"></div>
+    <div class="row"><button id="tune">Tune from these traces</button></div><div id="tuned"></div></section>
+</main>
+<script>
+{
+const $ = i => document.getElementById(i), NS = 'http://www.w3.org/2000/svg';
+const el = (t, p = {}, ...c) => { const e = document.createElement(t); for (const k in p) k in e ? e[k] = p[k] : e.setAttribute(k, p[k]); e.append(...c); return e; };
+const sv = (t, p, txt) => { const e = document.createElementNS(NS, t); for (const k in p) e.setAttribute(k, p[k]); if (txt != null) e.textContent = txt; return e; };
+const n = x => x.toLocaleString('en-US');
+const time = u => u < 1000 ? u.toFixed(u < 10 ? 1 : 0) + ' µs' : u < 1e6 ? (u / 1000).toFixed(1) + ' ms' : (u / 1e6).toFixed(2) + ' s';
+const many = (x, w) => `${n(x)} ${w}${x === 1 ? '' : 's'}`;
+const colour = d => `var(--h${Math.min(d, 4)})`;
+const EX = [
+  ['People to follow: friends of friends', "MATCH (a:Person {id: 7})-[:FOLLOWS]->(b)-[:FOLLOWS]->(c)\nWHERE NOT (a)-[:FOLLOWS]->(c) AND c <> a\nRETURN c.name, count(b) AS shared\nORDER BY shared DESC, c.name LIMIT 10"],
+  ['Shortest path between two people', "MATCH (a:Person {id: 7}), (b:Person {id: 1999})\nMATCH p = shortestPath((a)-[:FOLLOWS*..8]->(b))\nRETURN [x IN nodes(p) | x.name] AS people, length(p) AS hops"],
+  ['Keyword search, then follow the graph', "CALL text.search('Passage', 'body', 'what happens after a crash', 3) YIELD node, score\nMATCH (who)-[:WROTE]->(node)-[:ABOUT]->(t:Topic)\nRETURN node.body, t.name, who.name, score"],
+  ['Everyone within three hops', "MATCH (a:Person {id: 7})-[:FOLLOWS*1..3]->(b)\nRETURN count(DISTINCT b) AS reach"],
+  ['A slow query for the tuner', "MATCH (p:Person) WHERE p.age = 33 AND p.team = 'Search'\nRETURN p.name ORDER BY p.name LIMIT 5"],
+  ['Most influential people', "CALL algo.pagerank({label: 'Person', type: 'FOLLOWS'}) YIELD node, score\nRETURN node.name, score LIMIT 10"],
+];
+EX.forEach(([t], i) => $('ex').append(el('option', { value: i, textContent: t })));
+
+let token = sessionStorage.getItem('hopdb-token') || '';
+async function api(path, body) {
+  const h = {}; if (token) h.authorization = 'Bearer ' + token; if (body) h['content-type'] = 'application/json';
+  const r = await fetch(path, body ? { method: 'POST', headers: h, body: JSON.stringify(body) } : { headers: h });
+  if (r.status === 401) { const t = prompt('This server needs a token'); if (t) { token = t; sessionStorage.setItem('hopdb-token', t); return api(path, body); } }
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message);
+  return j;
+}
+
+function cell(v) {
+  if (v === null) return 'null';
+  if (typeof v !== 'object') return typeof v === 'number' && !Number.isInteger(v) ? String(+v.toFixed(5)) : String(v);
+  if (v._node !== undefined) { const p = { ...v.props }; for (const k in p) if (Array.isArray(p[k]) && p[k].length > 8) p[k] = `[${p[k].length} values]`; return `(${(v.labels || []).join(':')} ${JSON.stringify(p)})`; }
+  return JSON.stringify(v);
+}
+function rows(r) {
+  $('rowsub').textContent = `${n(r.rows.length)} ${r.rows.length === 1 ? 'row' : 'rows'}${r.truncated ? ', cut at the row limit' : ''}${r.rows.length > 200 ? ', first 200 shown' : ''}`;
+  const t = el('table'), h = el('tr'); r.columns.forEach(c => h.append(el('th', { textContent: c }))); t.append(h);
+  r.rows.slice(0, 200).forEach(x => { const tr = el('tr'); x.forEach(v => tr.append(el('td', { textContent: cell(v) }))); t.append(tr); });
+  $('rows').replaceChildren(r.columns.length ? t : '');
+}
+
+function trace(t) {
+  $('total').textContent = `${time(t.total_us)} in total`;
+  $('tracesub').textContent = `Planning ${time(t.plan_us)}${t.plan_cached ? ' (cached plan)' : ''}, running ${time(t.exec_us)}` + (t.commit_us ? `, disk sync ${time(t.commit_us)} shared by ${t.commit_shared_by} ${t.commit_shared_by === 1 ? 'request' : 'requests'}` : '') + `. Snapshot ${t.snapshot}.`;
+  const sum = t.ops.reduce((a, o) => a + o.us, 0) || 1; let at = 0;
+  const depth = depths(t);
+  $('ops').replaceChildren(...t.ops.map((o, i) => {
+    const reads = o.reads.gets + o.reads.seeks + o.reads.rows, x = el('div', { className: 'op' });
+    x.append(el('span', {}, el('b', { textContent: '\u2003'.repeat(o.depth) + o.op }), ' ', el('span', { className: 'd', textContent: o.detail })), el('span', { className: 't', textContent: time(o.us) }));
+    const b = el('i'); b.style.cssText = `left:${at / sum * 100}%;width:${o.us / sum * 100}%;--c:${colour(depth[i] ?? 0)}`; at += o.us;
+    x.append(el('div', { className: 'track' }, b), el('small', { textContent: `${many(o.rows_out, 'row')} out, ${many(reads, 'read')}, ${many(o.estimated_rows, 'row')} expected${o.note ? '. ' + o.note : ''}` }));
+    (o.hops || []).forEach(h => x.append(el('small', { textContent: `Hop ${h.depth}: ${many(h.edges, 'edge')} from ${many(h.frontier, 'node')} in ${time(h.us)}` })));
+    return x;
+  }));
+  $('tips').replaceChildren(...t.advice.map(a => { const d = el('div', { className: 'tip' }, a.why[0].toUpperCase() + a.why.slice(1) + '.'); if (a.fix) d.append(el('code', { textContent: a.fix })); return d; }));
+}
+
+// Column of each node: how many hops into the walk it was first reached.
+function layout(t) {
+  const col = new Map(), edges = [];
+  for (const [op, a, e, b, type] of t.walk) {
+    if (!col.has(a)) col.set(a, 0);
+    if (!col.has(b)) col.set(b, col.get(a) + 1);
+    edges.push({ op, a, b, type });
+  }
+  return { col, edges };
+}
+function depths(t) { const { col, edges } = layout(t), d = {}; for (const e of edges) d[e.op] ??= Math.max(1, Math.max(col.get(e.a), col.get(e.b))); return d; }
+
+async function route(t) {
+  const box = $('route'), { col, edges } = layout(t), CAP = 14;
+  if (!edges.length) { $('routesub').textContent = 'This query answered without walking any edges.'; box.replaceChildren(); return; }
+  const cols = []; for (const [id, c] of col) (cols[c] ??= []).push(id);
+  $('routesub').textContent = `${many(t.edges_walked, 'edge')} walked. ` + (t.walk.length < t.edges_walked ? `The first ${t.walk.length} are recorded, ` : 'Drawn ') + 'left to right in the order they were reached.';
+  const show = new Map(), H = 30, pad = 34, tall = Math.max(...cols.map(c => Math.min(c.length, CAP) + (c.length > CAP)));
+  const W = Math.max(box.clientWidth || 600, cols.length * 170), gap = (W - 170) / Math.max(1, cols.length - 1), h = pad + tall * H + 10;
+  const s = sv('svg', { viewBox: `0 0 ${W} ${h}`, height: h, role: 'img', 'aria-label': 'Nodes and edges walked by the query' }); s.style.width = W + 'px';
+  const eg = sv('g', {}), ng = sv('g', {});
+  cols.forEach((c, i) => {
+    ng.append(sv('text', { x: 10 + i * gap, y: 16, class: 'faint' }, i ? `Hop ${i}` : 'Start'));
+    const k = Math.min(c.length, CAP), top = pad + (tall - k - (c.length > CAP)) * H / 2 + H / 2;
+    c.slice(0, CAP).forEach((id, j) => show.set(id, { x: 16 + i * gap, y: top + j * H, c: i }));
+    if (c.length > CAP) ng.append(sv('text', { x: 10 + i * gap, y: top + k * H + 5, class: 'faint' }, `and ${n(c.length - CAP)} more`));
+  });
+  let k = 0; const seen = new Set();
+  for (const e of edges) {
+    const a = show.get(e.a), b = show.get(e.b), key = e.a + '-' + e.b; if (!a || !b || a === b || seen.has(key)) continue; seen.add(key);
+    const m = (a.x + b.x) / 2, bend = a.x === b.x ? 46 : 0;
+    const p = sv('path', { class: 'edge', pathLength: 1, stroke: colour(Math.max(a.c, b.c)), d: `M${a.x} ${a.y}C${m + bend} ${a.y} ${m + bend} ${b.y} ${b.x} ${b.y}` });
+    p.style.animationDelay = Math.min(k++ * 12, 900) + 'ms'; p.append(sv('title', {}, e.type)); eg.append(p);
+  }
+  const names = {};
+  try {
+    const r = await api('/v1/query', { quiet: true, trace: false, query: 'UNWIND $ids AS i MATCH (n) WHERE id(n) = i RETURN i, coalesce(n.name, n.title, n.body, n.id, i) AS name', params: { ids: [...show.keys()] } });
+    r.rows.forEach(([i, v]) => names[i] = String(v));
+  } catch {}
+  const wide = Math.max(8, Math.floor((gap - 36) / 7.4));
+  for (const [id, p] of show) {
+    let t = names[id] ?? String(id); if (t.length > wide) t = t.slice(0, wide - 1) + '…';
+    ng.append(sv('circle', { cx: p.x, cy: p.y, r: 6, fill: 'var(--bg)', stroke: colour(p.c), 'stroke-width': 3 }), sv('text', { x: p.x + 13, y: p.y + 4.5, style: 'paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round' }, t));
+  }
+  s.append(eg, ng); box.replaceChildren(s);
+}
+
+async function past() {
+  const { traces } = await api('/v1/traces');
+  $('past').replaceChildren(...traces.slice(0, 8).map(t => { const b = el('button', { className: 'past', onclick: async () => { $('q').value = t.query; const x = await api('/v1/traces/' + t.id); trace(x); route(x); } }); b.append(el('span', { textContent: t.query.replace(/\s+/g, ' ') }), el('span', { textContent: time(t.total_us) })); return b; }));
+}
+async function stats() {
+  const s = await api('/v1/schema');
+  $('stats').textContent = `${n(s.nodes)} nodes, ${n(s.edges)} edges, ${s.indexes.length} ${s.indexes.length === 1 ? 'index' : 'indexes'}`;
+}
+async function run() {
+  $('run').disabled = true;
+  try { const r = await api('/v1/query', { query: $('q').value }); rows(r); trace(r.trace); route(r.trace); stats(); past(); }
+  catch (e) { $('rowsub').replaceChildren(el('span', { className: 'err', textContent: e.message })); $('rows').replaceChildren(); $('ops').replaceChildren(); $('tips').replaceChildren(); $('route').replaceChildren(); $('total').textContent = 'No trace'; $('tracesub').textContent = 'The query failed.'; $('routesub').textContent = e.message; }
+  $('run').disabled = false;
+}
+$('run').onclick = run;
+$('q').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } };
+$('ex').onchange = () => { $('q').value = EX[$('ex').value][1]; run(); };
+const shown = changes => $('tuned').replaceChildren(...(changes.length ? changes.map(c => el('div', { className: 'tip' }, `${c.kept ? 'Kept' : 'Undone'}: ${time(c.before_us)} before, ${time(c.after_us)} after.`, el('code', { textContent: c.change }))) : [el('p', { className: 'sub', textContent: 'Nothing to fix in the queries run so far.' })]));
+$('tune').onclick = async () => {
+  $('tune').disabled = true;
+  try {
+    const { changes } = await api('/v1/tune', {});
+    shown(changes);
+    stats(); past();
+  } catch (e) { $('tuned').replaceChildren(el('p', { className: 'err', textContent: e.message })); }
+  $('tune').disabled = false;
+};
+$('q').value = EX[0][1]; run();
+// what the server tuned by itself (--auto-tune)
+const auto = () => fetch('/v1/tuned', { headers: token ? { authorization: 'Bearer ' + token } : {} }).then(r => r.ok ? r.json() : { changes: [] }).then(r => r.changes.length && !$('tune').disabled && shown(r.changes.slice(0, 5))).catch(() => {}); auto(); setInterval(auto, 5000);
+}
+</script>
+</html>

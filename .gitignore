@@ -1,0 +1,12 @@
+target
+*.hop
+site/hopdb.wasm
+clients/java/target
+clients/typescript/dist
+clients/typescript/node_modules
+__pycache__
+*.egg-info
+site/downloads
+.env*
+.vercel
+.DS_Store

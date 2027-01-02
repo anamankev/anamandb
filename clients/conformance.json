@@ -1,0 +1,15 @@
+[
+  {"name": "create with parameters", "query": "UNWIND $rows AS r CREATE (p:Person) SET p = r", "params": {"rows": [{"id": 1, "name": "Ada", "age": 36}, {"id": 2, "name": "Grace", "age": 85}, {"id": 3, "name": "Zoë 🚀 \"quoted\" \\ \n", "age": null}]}, "columns": [], "rows": [], "counts": {"nodes_created": 3}},
+  {"name": "text survives the trip", "query": "MATCH (p:Person {id: 3}) RETURN p.name, p.age", "columns": ["p.name", "p.age"], "rows": [["Zoë 🚀 \"quoted\" \\ \n", null]]},
+  {"name": "64-bit integers are exact", "query": "RETURN $max AS a, $min AS b, 9007199254740993 AS c", "params": {"max": 9223372036854775807, "min": -9223372036854775808}, "columns": ["a", "b", "c"], "rows": [[9223372036854775807, -9223372036854775808, 9007199254740993]]},
+  {"name": "floats, booleans and nesting", "query": "RETURN $v AS v", "params": {"v": [1.5, -2.25e-3, true, false, null, {"k": [1, {"deep": "x"}]}, [], {}]}, "columns": ["v"], "rows": [[[1.5, -2.25e-3, true, false, null, {"k": [1, {"deep": "x"}]}, [], {}]]]},
+  {"name": "edges", "query": "MATCH (a:Person {id: 1}), (b:Person {id: 2}) CREATE (a)-[:KNOWS {since: 1843}]->(b)", "rows": [], "counts": {"edges_created": 1, "nodes_created": 0}},
+  {"name": "walk", "query": "MATCH (a:Person)-[k:KNOWS]->(b) RETURN a.name, k.since, b.name", "rows": [["Ada", 1843, "Grace"]], "edges_walked": 1},
+  {"name": "syntax error", "query": "MATCH (a RETURN a", "error": "query"},
+  {"name": "unique index", "query": "CREATE UNIQUE INDEX FOR (p:Person) ON (p.id)", "rows": []},
+  {"name": "conflict", "query": "CREATE (:Person {id: 1})", "error": "conflict"},
+  {"name": "failed transaction leaves nothing", "transaction": [{"query": "CREATE (:Person {id: 50})"}, {"query": "CREATE (:Person {id: 2})"}], "error": "conflict"},
+  {"name": "nothing was left", "query": "MATCH (p:Person) RETURN count(*) AS n", "rows": [[3]]},
+  {"name": "transaction", "transaction": [{"query": "CREATE (:Person {id: $id})", "params": {"id": 4}}, {"query": "MATCH (p:Person) RETURN count(*) AS n"}], "results": [[], [[4]]]},
+  {"name": "row limit", "query": "MATCH (p:Person) RETURN p.id ORDER BY p.id", "max_rows": 2, "rows": [[1], [2]], "truncated": true}
+]

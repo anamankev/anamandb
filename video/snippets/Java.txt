@@ -1,0 +1,4 @@
+var db = Hopdb.connect(url);
+var r = db.query(question, Map.of("id", 7));
+for (var p : r.as(Suggestion.class))
+    System.out.println(p.name() + " " + p.shared());

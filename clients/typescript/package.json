@@ -1,0 +1,10 @@
+{
+  "name": "hopdb",
+  "version": "0.1.0",
+  "description": "Client for hopdb, the database that speeds itself up",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": { "build": "tsc", "test": "tsc && node --test test.mjs" }
+}

@@ -1,0 +1,18 @@
+{
+ "Java": {
+  "src": "var db = Hopdb.connect(url);\nvar r = db.query(question, Map.of(\"id\", 7));\nfor (var p : r.as(Suggestion.class))\n    System.out.println(p.name() + \" \" + p.shared());",
+  "out": "John 283 3\nDonald 776 2\nJohn 1615 2"
+ },
+ "TypeScript": {
+  "src": "const db = new Hopdb(url);\nconst r = await db.query(question, { id: 7 });\nfor (const p of r)\n  console.log(p.name, p.shared);",
+  "out": "John 283 3\nDonald 776 2\nJohn 1615 2"
+ },
+ "Python": {
+  "src": "db = hopdb.connect(url)\nr = db.query(question, id=7)\nfor p in r:\n    print(p[\"name\"], p[\"shared\"])",
+  "out": "John 283 3\nDonald 776 2\nJohn 1615 2"
+ },
+ "Go": {
+  "src": "db := hopdb.Connect(url)\nr, err := db.Query(ctx, question, hopdb.Params{\"id\": 7})\nif err == nil { err = r.Scan(&people) }\nfor _, p := range people { fmt.Println(p.Name, p.Shared) }",
+  "out": "John 283 3\nDonald 776 2\nJohn 1615 2"
+ }
+}

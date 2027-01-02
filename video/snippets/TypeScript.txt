@@ -1,0 +1,4 @@
+const db = new Hopdb(url);
+const r = await db.query(question, { id: 7 });
+for (const p of r)
+  console.log(p.name, p.shared);
